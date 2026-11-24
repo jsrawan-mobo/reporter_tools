@@ -212,15 +212,22 @@ def create_project(proj: Project):
 
 def generate_csv_file(project_path):
     if os.path.isdir(project_path):
-        csv_path = os.path.join(os.path.dirname(project_path), 'default.csv')
+        print("Creating CSV file...")
+        csv_path = os.path.join(project_path, 'default.csv')
         with open(csv_path, "w") as csv_file:
             csv_file.write("Source_File_Path,Source_File_Name,Subject_Name,Subject_Tag,Campaign\n")
             subject_name_dict = {}
             for mpeg_path in os.listdir(project_path):
+                if os.path.isdir(os.path.join(project_path, mpeg_path)):
+                    continue
+
+                mpeg_name, mpeg_suffix = mpeg_path.split('.')
+                if mpeg_suffix != 'mp4':
+                    continue
+
                 csv_file.write(f"{project_path},{mpeg_path},")
 
-                mpeg_path = mpeg_path.split('.')[0]
-                subject = mpeg_path.split('_', 1)
+                subject = mpeg_name.split('_', 1)
                 subject_name_dict[subject[0]] = subject_name_dict.get(subject[0], 0) + 1
                 
                 csv_file.write(f"{subject[0]}")
@@ -234,7 +241,7 @@ def generate_csv_file(project_path):
                 else:
                     csv_file.write(f"{datetime.now().strftime("%Y%m%d")},")
 
-                csv_file.write(f"{os.path.basename(project_path)}\n")
+                csv_file.write(f"{os.path.basename(os.path.dirname(project_path))}\n")
 
         return csv_path
 
@@ -292,7 +299,7 @@ def extract_word_confidence(proj: Project):
         tokensInCurrentWord = 0
         cumulativeProbability = 1.00
         for line in input_file:
-            if line[0] == '[':
+            if line[0] == '[' or line[0:2] == ' -':
                 continue
             else:
                 if (line[0] == ' ' and tokensInCurrentWord != 0):
