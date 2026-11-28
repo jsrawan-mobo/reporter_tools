@@ -168,8 +168,7 @@ def run_command_check(cmd, code = 0):
 def get_project_names(project_csv_path, source_mpeg_folder, source_mpeg_name, subject_name, subject_tag, campaign):
 
     source_mpeg_path = os.path.join(source_mpeg_folder, source_mpeg_name)
-    file_date = source_mpeg_name.split("_")[0]
-    project_output_dir = os.path.join(os.path.dirname(project_csv_path), f"{file_date}_{subject_tag}_{subject_name}_{campaign}")
+    project_output_dir = os.path.join(os.path.dirname(project_csv_path), f"output_{subject_name}_{subject_tag}_{campaign}")
     project_mpeg_file = f"{subject_name}_{subject_tag}.mp4"
     project_audio_file = f"{subject_name}_{subject_tag}.wav"
     project_srt_file = f"{subject_name}_{subject_tag}.wav.srt"
@@ -214,32 +213,33 @@ def generate_csv_file(project_path):
     if os.path.isdir(project_path):
         print("Creating CSV file...")
         csv_path = os.path.join(project_path, 'default.csv')
+
         with open(csv_path, "w") as csv_file:
             csv_file.write("Source_File_Path,Source_File_Name,Subject_Name,Subject_Tag,Campaign\n")
-            subject_name_dict = {}
+            subject_dict = {}
             for mpeg_path in os.listdir(project_path):
                 if os.path.isdir(os.path.join(project_path, mpeg_path)):
                     continue
 
-                mpeg_name, mpeg_suffix = mpeg_path.split('.')
+                mpeg_name, mpeg_suffix = mpeg_path.rsplit('.')
                 if mpeg_suffix != 'mp4':
                     continue
 
                 csv_file.write(f"{project_path},{mpeg_path},")
 
-                subject = mpeg_name.split('_', 1)
-                subject_name_dict[subject[0]] = subject_name_dict.get(subject[0], 0) + 1
-                
-                csv_file.write(f"{subject[0]}")
-                if subject_name_dict[subject[0]] > 1:
-                    csv_file.write(f"V{subject_name_dict[subject[0]]},")
-                else:
-                    csv_file.write(",")
+                subject_dict[mpeg_name] = subject_dict.get(mpeg_name, 0) + 1
 
-                if len(subject) == 2:
-                    csv_file.write(f"{subject[1]},")
-                else:
-                    csv_file.write(f"{datetime.now().strftime("%Y%m%d")},")
+                parts = mpeg_name.split('_')
+                subject_name, subject_tag = parts[0], parts[1] if len(parts) == 2 else None
+                
+                csv_file.write(f"{subject_name},")
+                if subject_tag:
+                    csv_file.write(subject_tag)
+
+                if subject_dict[mpeg_name] > 1 or not subject_tag:
+                    csv_file.write(f"S{subject_dict[mpeg_name]}")
+                
+                csv_file.write(",")
 
                 csv_file.write(f"{os.path.basename(os.path.dirname(project_path))}\n")
 
