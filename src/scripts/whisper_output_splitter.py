@@ -221,13 +221,14 @@ def generate_csv_file(project_path):
                 if os.path.isdir(os.path.join(project_path, mpeg_path)):
                     continue
 
-                mpeg_name, mpeg_suffix = mpeg_path.split('.')
-                if mpeg_suffix != 'mp4':
+                mpeg_path_obj = Path(mpeg_path)
+                print(mpeg_path_obj.suffix)
+                if mpeg_path_obj.suffix != '.mp4':
                     continue
 
                 csv_file.write(f"{project_path},{mpeg_path},")
 
-                subject = mpeg_name.split('_', 1)
+                subject = mpeg_path_obj.stem.split('_', 1)
                 subject_name_dict[subject[0]] = subject_name_dict.get(subject[0], 0) + 1
                 
                 csv_file.write(f"{subject[0]}")
