@@ -1,0 +1,37 @@
+# Keep private data, secrets and large files out of the Docker image.
+# They are mounted at run time instead (see docker-compose.yml).
+
+.git
+**/__pycache__
+**/.DS_Store
+.pytest_cache
+
+# personal settings and secrets
+config.toml
+.env
+.env.*
+credentials.json
+token.json
+token.pickle
+service_account*.json
+
+# interview data and the search index
+src/clean_and_chunk/data
+src/clean_and_chunk/output
+src/clean_and_chunk/.cache
+src/embeddings/qdrant_data
+
+# whisper.cpp source/build and models (~3 GB); the image builds its own whisper-cli
+src/scripts/whisper.cpp
+
+# media
+*.mp4
+*.mov
+*.wav
+*.aac
+
+# docker/drive-helper.sh requests (run time only)
+.drive-requests
+.drive-folder-not-set
+outputs
+.batch

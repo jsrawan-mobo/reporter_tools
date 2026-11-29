@@ -166,3 +166,43 @@ tmp/
 temp/
 whisper.cpp/
 whisper.cpp
+
+# Google Drive sign-in files (src/scripts/google_drive.py)
+credentials.json
+token.json
+token.pickle
+service_account*.json
+
+# local Qdrant data (contains interview text)
+src/embeddings/qdrant_data/
+
+# personal settings (each person copies config.example.toml)
+config.toml
+
+# placeholder mounted by docker-compose.yml when HOST_CONTENT_DIR is not set
+.drive-folder-not-set/
+
+# requests/progress between the dashboard in Docker and docker/drive-helper.sh
+.drive-requests/
+
+# generated videos / CSVs when output_dir isn't set
+outputs/
+
+# background batch runs (generate-all.sh): log + progress
+.batch/
+
+# ---------------------------------------------------------------- reporter tools: never commit
+# interview data and everything built from it (private; rebuilt with ./build-search-index.sh)
+src/clean_and_chunk/data/
+src/clean_and_chunk/output/
+src/clean_and_chunk/.cache/
+# media files anywhere
+*.mp4
+*.mov
+*.m4v
+*.wav
+*.aac
+*.mp3
+*.m4a
+# macOS
+.DS_Store

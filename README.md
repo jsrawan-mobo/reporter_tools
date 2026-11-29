@@ -1,22 +1,35 @@
-# Whisper tools
-These are tools that use whisper, ffmpeg etc to process foriegn language videos.
+# Reporter tools
 
+Tools that use whisper, ffmpeg and local embeddings to turn HFunds interview videos on Google Drive into
+searchable transcripts and edited clips: transcribe, search by meaning, find everyone's answer to a question,
+group answers by central point, and cut + join clips into videos with subtitles.
 
+**Setup and walkthrough: [HOWTO.md](HOWTO.md).** Every feature step by step: [docs/TESTING.md](docs/TESTING.md).
 
-## Setup
+## Quick start
+
+```bash
+cp config.example.toml config.toml     # then set content_dir (your Drive "content" folder) - the only file you edit
+./docker-up.sh                         # Docker: builds, starts the dashboard -> http://localhost:8501
+./build-search-index.sh                # transcripts -> chunks -> embeddings (search index)
+```
+Without Docker: `./setup.sh && poetry install`, then `./build-search-index.sh --local` and
+`poetry run streamlit run ui/app.py`.
+
+Interview data, search index, generated videos and `config.toml` are git-ignored and never committed.
+
+---
+
+## Original transcription pipeline (CSV → folders → whisper → SRTs)
+
+### Setup
 Currently, only MacOS and Ubuntu are supported. To setup, simply run
 ```
 chmod +x setup.sh
 ./setup.sh
 ```
 
-create a simlink so the main script can find main
-```
-ln -s ./build/bin/whisper-cli main/
-```
-
-
-# Environments
+## Environments
 To connect to the correct environment, use the example .env files below as a guide on creating a custom config for your work
 
 * .env.example - a list of all keys that can be filled
@@ -25,7 +38,7 @@ To connect to the correct environment, use the example .env files below as a gui
 * .env.local.prod - a config that connects to the AWS prod environment
 
 
-# Start the streamlit UI
+## Start the original streamlit UI
 ```
 poetry run streamlit start index.py
 ```

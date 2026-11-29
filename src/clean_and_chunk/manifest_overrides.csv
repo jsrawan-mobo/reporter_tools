@@ -1,0 +1,7 @@
+# Hand corrections to the metadata guessed from folder/file names. One row per rule; later rows win.
+# match = glob on the path inside the zip (e.g. */UkraineVisit_Jan20/*) or an exact video_id from output/files.csv
+# Empty cells change nothing. include = true/false. merge_group = any name; files with the same name become one document.
+# Lines starting with # are ignored. Examples (remove the # to use):
+# */UkraineVisit_Jan20/*,,,,,,2025-01-20,,,
+# SaveIrinasSchool/*SafeHouse_Masha*,,,,,Masha,,,,
+match,video_id,title,collection,role,speaker,date,content_type,include,merge_group

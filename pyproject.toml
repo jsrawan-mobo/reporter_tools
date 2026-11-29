@@ -22,6 +22,8 @@ google-auth-oauthlib = "^1.2.1"
 google-genai = "^2.34.0"
 python-dotenv = "^1.2.4"
 streamlit = "^1.67.0"
+qdrant-client = "^1.20.0"
+fastembed = "^0.9.1"
 
 
 [build-system]
