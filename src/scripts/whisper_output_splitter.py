@@ -205,9 +205,15 @@ def read_projects(project_csv_path, filter_proj=None, output_dir_override=None) 
 def create_project(proj: Project):
     os.makedirs(proj.output_path, exist_ok=True)
     # Copy the source file to the project folder
-    project_mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
+
+    if proj.source_mpeg_path.rsplit('.', 1)[1] == 'mp4':
+        project_mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
+    else:
+        project_mpeg_path = os.path.join(proj.output_path, proj.audio_file)
+    
     print(proj)
     copyfile(proj.source_mpeg_path, project_mpeg_path)
+    
 
 def generate_csv_file(project_path):
     if os.path.isdir(project_path):
@@ -221,8 +227,8 @@ def generate_csv_file(project_path):
                 if os.path.isdir(os.path.join(project_path, mpeg_path)):
                     continue
 
-                mpeg_name, mpeg_suffix = mpeg_path.rsplit('.')
-                if mpeg_suffix != 'mp4':
+                mpeg_name, mpeg_suffix = mpeg_path.rsplit('.', 1)
+                if mpeg_suffix not in ('mp4', 'wav'):
                     continue
 
                 csv_file.write(f"{project_path},{mpeg_path},")
@@ -253,6 +259,10 @@ def extract_audio(proj: Project) -> str:
     mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
     audio_aac_path = os.path.join(proj.output_path, f"{audio_name}.aac")
     audio_path = os.path.join(proj.output_path, proj.audio_file)
+
+    if os.path.isfile(audio_path):
+        return audio_path
+
     ffmpeg_1 = f"ffmpeg -y -i \"{mpeg_path}\" -vn -acodec copy \"{audio_aac_path}\""
     ffmpeg_2 = f"ffmpeg -y -i \"{audio_aac_path}\" -acodec pcm_s16le -ar 16000 \"{audio_path}\""
     run_command_check(ffmpeg_1)
