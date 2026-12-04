@@ -206,41 +206,47 @@ def read_projects(project_csv_path, filter_proj=None, output_dir_override=None) 
 def create_project(proj: Project):
     os.makedirs(proj.output_path, exist_ok=True)
     # Copy the source file to the project folder
-    project_mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
+
+    if proj.source_mpeg_path.rsplit('.', 1)[1] == 'mp4':
+        project_mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
+    else:
+        project_mpeg_path = os.path.join(proj.output_path, proj.audio_file)
+    
     print(proj)
     copyfile(proj.source_mpeg_path, project_mpeg_path)
+    
 
 def generate_csv_file(project_path):
     if os.path.isdir(project_path):
         print("Creating CSV file...")
         csv_path = os.path.join(project_path, 'default.csv')
+
         with open(csv_path, "w") as csv_file:
             csv_file.write("Source_File_Path,Source_File_Name,Subject_Name,Subject_Tag,Campaign\n")
-            subject_name_dict = {}
+            subject_dict = {}
             for mpeg_path in os.listdir(project_path):
                 if os.path.isdir(os.path.join(project_path, mpeg_path)):
                     continue
 
                 mpeg_path_obj = Path(mpeg_path)
-                print(mpeg_path_obj.suffix)
-                if mpeg_path_obj.suffix != '.mp4':
+                if mpeg_path_obj.suffix not in ('.mp4', '.wav'):
                     continue
 
                 csv_file.write(f"{project_path},{mpeg_path},")
 
-                subject = mpeg_path_obj.stem.split('_', 1)
-                subject_name_dict[subject[0]] = subject_name_dict.get(subject[0], 0) + 1
-                
-                csv_file.write(f"{subject[0]}")
-                if subject_name_dict[subject[0]] > 1:
-                    csv_file.write(f"V{subject_name_dict[subject[0]]},")
-                else:
-                    csv_file.write(",")
+                subject_dict[mpeg_name] = mpeg_path_obj.stem.get(mpeg_name, 0) + 1
 
-                if len(subject) == 2:
-                    csv_file.write(f"{subject[1]},")
-                else:
-                    csv_file.write(f"{datetime.now().strftime("%Y%m%d")},")
+                parts = mpeg_name.split('_')
+                subject_name, subject_tag = parts[0], parts[1] if len(parts) == 2 else None
+                
+                csv_file.write(f"{subject_name},")
+                if subject_tag:
+                    csv_file.write(subject_tag)
+
+                if subject_dict[mpeg_name] > 1 or not subject_tag:
+                    csv_file.write(f"S{subject_dict[mpeg_name]}")
+                
+                csv_file.write(",")
 
                 csv_file.write(f"{os.path.basename(os.path.dirname(project_path))}\n")
 
@@ -254,6 +260,10 @@ def extract_audio(proj: Project) -> str:
     mpeg_path = os.path.join(proj.output_path, proj.mpeg_file)
     audio_aac_path = os.path.join(proj.output_path, f"{audio_name}.aac")
     audio_path = os.path.join(proj.output_path, proj.audio_file)
+
+    if os.path.isfile(audio_path):
+        return audio_path
+
     ffmpeg_1 = f"ffmpeg -y -i \"{mpeg_path}\" -vn -acodec copy \"{audio_aac_path}\""
     ffmpeg_2 = f"ffmpeg -y -i \"{audio_aac_path}\" -acodec pcm_s16le -ar 16000 \"{audio_path}\""
     run_command_check(ffmpeg_1)
