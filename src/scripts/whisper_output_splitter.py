@@ -234,7 +234,8 @@ def generate_csv_file(project_path):
 
                 csv_file.write(f"{project_path},{mpeg_path},")
 
-                subject_dict[mpeg_name] = mpeg_path_obj.stem.get(mpeg_name, 0) + 1
+                mpeg_name = mpeg_path_obj.stem
+                subject_dict[mpeg_name] = subject_dict.get(mpeg_name, 0) + 1
 
                 parts = mpeg_name.split('_')
                 subject_name, subject_tag = parts[0], parts[1] if len(parts) == 2 else None
