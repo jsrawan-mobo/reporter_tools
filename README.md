@@ -1,75 +1,127 @@
-# Reporter tools
+# Reporter Tools
 
-Tools that use whisper, ffmpeg and local embeddings to turn HFunds interview videos on Google Drive into
-searchable transcripts and edited clips: transcribe, search by meaning, find everyone's answer to a question,
-group answers by central point, and cut + join clips into videos with subtitles.
+Reporter Tools turns interview videos into searchable transcripts and short edited videos, on your own computer.
+Videos are transcribed and translated with Whisper, the transcripts are cleaned, cut into chunks and embedded, and
+a dashboard in your browser lets you search them by meaning, find everyone's answer to a question, and cut the
+best moments into one video with subtitles.
 
-**Setup and walkthrough: [HOWTO.md](HOWTO.md).** Every feature step by step: [docs/TESTING.md](docs/TESTING.md).
-
-## Quick start
-
-```bash
-cp config.example.toml config.toml     # then set content_dir (your Drive "content" folder) - the only file you edit
-./docker-up.sh                         # Docker: builds, starts the dashboard -> http://localhost:8501
-./build-search-index.sh                # transcripts -> chunks -> embeddings (search index)
-```
-Without Docker: `./setup.sh && poetry install`, then `./build-search-index.sh --local` and
-`poetry run streamlit run ui/app.py`.
-
-Interview data, search index, generated videos and `config.toml` are git-ignored and never committed.
+**To install and set it up, follow [HOWTO.md](HOWTO.md).**
 
 ---
 
-## Original transcription pipeline (CSV → folders → whisper → SRTs)
+## What you can do (the dashboard)
 
-### Setup
-Currently, only MacOS and Ubuntu are supported. To setup, simply run
+Open http://localhost:8501 after setup. The sidebar shows your **input** folder (where the videos are, read-only)
+and your **output** folder (where everything new is saved).
+
+| Tab | What it does |
+|---|---|
+| 🎙️ **Transcribe & translate** | Give the path of a video → **Check** (does it exist, how long is it, is it already transcribed) → transcribe in its own language and translate to English. Save the subtitles to a folder you choose, or just download them. **🧠 Convert to embeddings** then cleans, chunks and embeds the new transcript so it shows up in search. |
+| 🔎 **Search interviews** | Ask in plain English (*"what was the hardest part of leaving home?"*) → every matching moment with its video and timestamp. The top 50 are reranked by default for better order; tick *Interviews only* to hide other content. Send rows to the Video builder or download a CSV. |
+| 💬 **Questions & answers** | A question → everyone who was asked it, with their answer, and every place the question was asked. |
+| 🎬 **Video builder** | Clips from the other tabs → reorder, trim, remove → **Generate video** (one file, captions drawn on) → download. |
+
+---
+
+## How it works
+
 ```
-chmod +x setup.sh
-./setup.sh
-```
-
-## Environments
-To connect to the correct environment, use the example .env files below as a guide on creating a custom config for your work
-
-* .env.example - a list of all keys that can be filled
-* .env.local - a config that uses the local docker for database (qdrant)
-* .env.local.dev - a config that connect to the AWS dev environment
-* .env.local.prod - a config that connects to the AWS prod environment
-
-
-## Start the original streamlit UI
-```
-poetry run streamlit start index.py
-```
-
-
-## Create a CSV file to do conversion, example headers:
-`Source_File_Path|Source_File_Name|Subject_Name|Subject_Tag|Campaign`
-
-Folders will be created at the location of CSV file
-
-## Run output splitter to create folders, convert audio, and run whisper and split to final versions
-```
-poetry run python whisper_output_splitter.py -a all -p ~/Pictures/hfunds/content/HearOurStories/Interviews_Dec_8_HearOurStories.csv
-```
-
-## For debugging you can run an individual stage with the -a flag and you can modify other flags as follows
-
-### To split to 5 words per line, and only first 60 seconds of the project name matching 'Irina', only processing the SRT generation step.
-```
-poetry run python whisper_output_splitter.py -a create_srt -m 5 -n 1 -d 60  -f "Irina"  -p ~/Pictures/hfunds/content/HearOurStories/Interviews_Dec_8_HearOurStories.csv
+ Input folder (Google Drive or local, read-only)
+   videos ──► Whisper (whisper.cpp, local) ──► .srt subtitles: original language + English
+                                                    │
+   all *_optimized.srt ──► zip ──► clean & chunk ───┘
+                                     • drop duplicates and filler, fix punctuation
+                                     • ~120-word chunks that end on a full sentence
+                                     • each chunk keeps its video, speaker, start/end time
+                                          │
+                                          ▼
+                    nomic-embed-text-v1.5 (local) ──► Qdrant index (a local folder)
+                                          │
+   question ──► embed ──► top matches ──► MiniLM reranker ──► results ──► ffmpeg cuts + joins ──► video
+                                                                                                    │
+                                                              Output folder (videos, CSVs, .srt) ◄──┘
 ```
 
-## FAQ
+- **Transcription:** `whisper.cpp` with the `large-v3` model, on your GPU if you have one (Macs automatically).
+  Two passes: the original language, then English (skipped if the speech is already English).
+- **Clean and chunk** (`src/clean_and_chunk/`): removes duplicate transcripts and repeated lines, adds punctuation,
+  and splits each transcript into chunks of about 120 words that start and end on sentence boundaries.
+- **Embeddings** (`src/embeddings/`): `nomic-embed-text-v1.5` through fastembed (ONNX, CPU, no API key), stored in a
+  local Qdrant folder. Re-running only embeds new or changed chunks.
+- **Reranking:** the embedding search finds what is *on topic*; a small cross-encoder (`ms-marco-MiniLM-L-12-v2`,
+  ~120 MB, ~1–2 s for 50 results) then reads each question–answer pair together and reorders the top 50.
+- **Videos** (`src/scripts/montage.py`): ffmpeg cuts each clip from the source video, joins them and draws the
+  subtitles on.
 
-### Translations are repeating over and over again.
-https://github.com/openai/whisper/discussions/81
-This happens when the model is unsure about the output (according to the compression_ratio_threshold and logprob_threshold settings). The most common failure mode is that it falls into a repeat loop, where it likely triggers the compression_ratio_threshold. The default setting tries temperatures 0, 0.2, 0.4, 0.6, 0.8, 1.0 until it gives up, at which it is less likely to be in a repeat loop but is also less likely to be correct.
+### Design choices
 
-### Add library via poetry
-poetry add nltk
-poetry update
-poetry lock
+1. **Local AI, consumer hardware.** Whisper, the embedding model and the reranker all run on a laptop.
+2. **Drive-backed, read-only input.** Videos stay where they are (Google Drive for Desktop or any folder). The app
+   only reads them; output folders inside the input folder are refused.
+3. **Open-source models.** No paid API is needed for anything in the dashboard.
+4. **Private by design.** Interview content, transcripts, the search index and your settings never go into git or
+   the Docker image.
+5. **Offline after setup.** Once the models are downloaded, nothing needs the internet (except Drive syncing).
+6. **Batch first, quick re-index.** Build the index once; adding a video only embeds its new chunks.
 
-##Check
+---
+
+## Command-line tools
+
+The dashboard covers daily use. These are for batch work (details in [HOWTO.md](HOWTO.md)):
+
+| Command | What it does |
+|---|---|
+| `./docker-up.sh` | Build and start the dashboard in Docker (`--stop`, `--logs`) |
+| `./build-search-index.sh` | Transcripts → chunks → embeddings (`--local`, `--skip-zip`, `--recreate`) |
+| `src/embeddings/search.py "<question>"` | Search from the terminal (reranked; `--no-rerank` to turn it off) |
+| `src/scripts/cut_search.py "<question>"` | Search → copy the source videos locally → cut every result into a clip (`--join` for one video, `--csv` to cut a saved search) |
+| `src/embeddings/visualize.py` | Map of the index: every chunk as a dot, coloured by type/speaker/theme; `--query` places questions on it |
+| `./generate-all.sh` | One video + CSV per central point, in the background |
+| `src/scripts/rerank_points.py` | Build a reviewed ("reranked") version of a point's video from a `rerank.json` |
+| `./qa-all.sh`, `src/scripts/qa_longform.py` | Long-form Q&A video per interview (for YouTube), with chapters |
+| `src/clean_and_chunk/restructure_zip.py` | Give a flat zip of transcripts its folder structure back |
+| `src/scripts/llm_compare.py` | Compare LLMs and rerankers as the "editor" that picks and trims clips |
+| `./drive-make-local.sh` | Download online-only Drive videos ahead of time |
+
+Run Python scripts with `poetry run python <script>`.
+
+### Comparing LLMs (optional)
+
+`llm_compare.py` gives each contestant the same job: take the top 50 search results for a question, judge them,
+trim them and pick one answer per person. Contestants: `none` (similarity order), `reranker:<model>`,
+`ollama:<model>` (local, e.g. `llama3.1:8b`, `qwen2.5:7b`), and `gemini:<model>` / `openai:<model>`. It scores them
+against hand-made videos and hand-reviewed rankings. The cloud models send transcripts to Google or OpenAI, so
+only use them on interview data with approval. Keys go in `.env`.
+
+---
+
+## Repo map
+
+```
+config.example.toml        settings template → copy to config.toml (the only file you edit)
+docker-up.sh               start the dashboard in Docker
+build-search-index.sh      build or update the search index
+generate-all.sh, qa-all.sh background batch jobs
+drive-make-local.sh        download Drive videos ahead of time
+setup.sh, setup_gpu.sh     install without Docker / GPU Whisper
+Dockerfile, docker-compose.yml, docker/   the Docker image and its helpers
+ui/app.py                  the dashboard
+src/project_config.py      reads config.toml (input folder, output folder, settings)
+src/clean_and_chunk/       transcripts → cleaned sentences → chunks
+src/embeddings/            chunks → embeddings → Qdrant; search; reranker
+src/scripts/               transcribe, add videos to search, cut/join (montage), Q&A, central points,
+                           rerank_points, qa_longform, llm_compare, Drive helpers
+src/llm/                   one interface for Ollama / Gemini / OpenAI models
+scratch/                   code kept aside, not used by the app
+```
+
+## What stays private
+
+These are git-ignored and never committed: `config.toml`, `.env`, Drive sign-in files (`credentials.json`,
+`token.json`), transcripts zips (`src/clean_and_chunk/data/`), chunks (`src/clean_and_chunk/output/`), the search
+index (`src/embeddings/qdrant_data/`), Whisper models, and everything in `outputs/`. All of it can be rebuilt.
+
+## License
+
+See [LICENSE](LICENSE).

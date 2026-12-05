@@ -77,6 +77,52 @@ def existing_hashes(client, collection: str) -> dict[str, str]:
             return found
 
 
+def sync(chunks: Path = C.CHUNKS_FILE, client=None, embedder=None, collection: str = C.COLLECTION,
+         recreate: bool = False, keep_stale: bool = False, log=print) -> dict:
+    """Make the collection match the chunks file: embed new/changed chunks, remove ones that are gone.
+
+    Pass an open `client` (and `embedder`) to reuse them, e.g. from the dashboard, which keeps the
+    local Qdrant folder open (only one program can open it at a time).
+    """
+    log = log or (lambda _m: None)
+    rows = load_chunks(Path(chunks).expanduser())
+    log(f"{len(rows)} chunks from {Path(chunks).name}")
+    if client is None:
+        client = get_client()
+    ensure_collection(client, collection, C.DIM, recreate=recreate)
+
+    stored = existing_hashes(client, collection)
+    todo = [r for r in rows if stored.get(r[C.ID_FIELD]) != text_hash(r[C.TEXT_FIELD])]
+    log(f"{len(rows) - len(todo)} unchanged, {len(todo)} to embed")
+
+    if todo:
+        if embedder is None:
+            from embedder import Embedder
+
+            log(f"Loading {C.MODEL} ({C.DIM} dims) ...")
+            embedder = Embedder()
+        for start in range(0, len(todo), C.BATCH_SIZE * 4):
+            batch = todo[start : start + C.BATCH_SIZE * 4]
+            vectors = embedder.embed_documents([r[C.TEXT_FIELD] for r in batch])
+            client.upsert(collection, points=[
+                models.PointStruct(
+                    id=point_id(r[C.ID_FIELD]),
+                    vector=vec.tolist(),
+                    payload={**to_payload(r), "_embed_hash": text_hash(r[C.TEXT_FIELD]), "_model": C.MODEL},
+                )
+                for r, vec in zip(batch, vectors)
+            ])
+            log(f"  {min(start + len(batch), len(todo))}/{len(todo)} embedded")
+
+    current = {r[C.ID_FIELD] for r in rows}
+    stale = [cid for cid in stored if cid not in current]
+    if stale and not keep_stale:
+        client.delete(collection, points_selector=models.PointIdsList(points=[point_id(c) for c in stale]))
+        log(f"Removed {len(stale)} chunk(s) no longer in the chunks file")
+    total = client.count(collection, exact=True).count
+    return {"chunks": len(rows), "embedded": len(todo), "removed": 0 if keep_stale else len(stale), "total": total}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chunks", default=str(C.CHUNKS_FILE), help="chunks.parquet or chunks.jsonl")
@@ -88,43 +134,10 @@ def main() -> int:
     a = ap.parse_args()
 
     started = time.time()
-    rows = load_chunks(Path(a.chunks).expanduser())
-    print(f"{len(rows)} chunks from {a.chunks}")
-
     client = get_client(a.url, a.path)
     print(f"Qdrant: {a.url or C.QDRANT_URL or (a.path or C.QDRANT_PATH)}  collection '{a.collection}'")
-    ensure_collection(client, a.collection, C.DIM, recreate=a.recreate)
-
-    stored = existing_hashes(client, a.collection)
-    todo = [r for r in rows if stored.get(r[C.ID_FIELD]) != text_hash(r[C.TEXT_FIELD])]
-    print(f"{len(rows) - len(todo)} unchanged, {len(todo)} to embed")
-
-    if todo:
-        from embedder import Embedder
-
-        print(f"Loading {C.MODEL} ({C.DIM} dims) ...")
-        embedder = Embedder()
-        for start in range(0, len(todo), C.BATCH_SIZE * 4):
-            batch = todo[start : start + C.BATCH_SIZE * 4]
-            vectors = embedder.embed_documents([r[C.TEXT_FIELD] for r in batch])
-            client.upsert(a.collection, points=[
-                models.PointStruct(
-                    id=point_id(r[C.ID_FIELD]),
-                    vector=vec.tolist(),
-                    payload={**to_payload(r), "_embed_hash": text_hash(r[C.TEXT_FIELD]), "_model": C.MODEL},
-                )
-                for r, vec in zip(batch, vectors)
-            ])
-            print(f"  {min(start + len(batch), len(todo))}/{len(todo)} embedded")
-
-    current = {r[C.ID_FIELD] for r in rows}
-    stale = [cid for cid in stored if cid not in current]
-    if stale and not a.keep_stale:
-        client.delete(a.collection, points_selector=models.PointIdsList(points=[point_id(c) for c in stale]))
-        print(f"Removed {len(stale)} chunk(s) no longer in the chunks file")
-
-    total = client.count(a.collection, exact=True).count
-    print(f"Done in {time.time() - started:.0f}s: {total} chunks in '{a.collection}'")
+    result = sync(a.chunks, client=client, collection=a.collection, recreate=a.recreate, keep_stale=a.keep_stale)
+    print(f"Done in {time.time() - started:.0f}s: {result['total']} chunks in '{a.collection}'")
     print('Try:  poetry run python src/embeddings/search.py "what was the hardest part?"')
     client.close()
     return 0

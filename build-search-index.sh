@@ -36,7 +36,8 @@ if [[ $MODE == local ]]; then
   poetry run python src/project_config.py >/dev/null || { poetry run python src/project_config.py; exit 1; }
 else
   source docker/config-env.sh
-  docker image inspect reporter-tools >/dev/null 2>&1 || { echo "Building the Docker image first ..."; docker compose build; }
+  # (re)build the image so it has the current code; quick when nothing changed
+  echo "Updating the Docker image ..."; docker compose build -q app >/dev/null
   # The dashboard keeps the search index open; it's paused while the index is rebuilt.
   WAS_RUNNING=$(docker compose ps --status running -q app 2>/dev/null || true)
   if [[ -n "$WAS_RUNNING" ]]; then echo "Pausing the dashboard while the index is rebuilt ..."; docker compose stop app >/dev/null; fi

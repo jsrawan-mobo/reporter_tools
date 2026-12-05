@@ -1,10 +1,10 @@
 """Reporter tools dashboard.
 
-  Tab 1  Transcribe:    a video from Google Drive -> whisper -> SRT to download
+  Tab 1  Transcribe & translate: a video -> whisper (-> English) -> subtitles, downloaded or saved to a folder;
+         "Convert to embeddings" cleans + chunks them and adds them to search
   Tab 2  Search:        a question -> Qdrant -> every matching moment, with timestamps
   Tab 3  Q & A:         a question -> everyone who was asked it -> their answers (question + answer clips)
-  Tab 4  Central points: every answer grouped by its central point -> review -> master CSV (Drive paths)
-  Tab 5  Video builder: moments sent from tabs 2 and 3 -> reorder / trim / delete -> one video with captions
+  Tab 4  Video builder: moments sent from tabs 2 and 3 -> reorder / trim / delete -> one video with captions
 
 Run from the repo root:
   poetry run streamlit run ui/app.py
@@ -28,20 +28,51 @@ sys.path.insert(0, str(REPO / "src" / "scripts"))     # transcribe_video, google
 sys.path.insert(0, str(REPO / "src" / "embeddings"))  # config, embedder, qdrant_store
 sys.path.append(str(REPO / "src"))                     # project_config
 
-from project_config import ConfigError, content_dir  # noqa: E402
+from project_config import ConfigError, content_dir, output_dir  # noqa: E402
 
-# Relative video paths are looked up in your Google Drive content folder (content_dir in config.toml).
+# Relative video paths are looked up in your input folder (content_dir in config.toml).
 try:
     CONTENT_ROOT, CONTENT_ERROR = content_dir(), None
 except ConfigError as exc:
     CONTENT_ROOT, CONTENT_ERROR = None, str(exc)
+try:
+    OUTPUT_ROOT, OUTPUT_ERROR = output_dir(), None
+except ConfigError as exc:
+    OUTPUT_ROOT, OUTPUT_ERROR = None, str(exc)
+
+# In Docker the folders are mounted at /content and /outputs; show people the paths on their own computer.
+HOST_INPUT = os.environ.get("HOST_CONTENT_DIR", "")
+HOST_OUTPUT = os.environ.get("HOST_OUTPUT_DIR", "")
+
+
+def shown_path(path, root, host: str) -> str:
+    """A path inside the app as the person sees it on their computer."""
+    if path is None:
+        return ""
+    if host and root is not None:
+        try:
+            return str(Path(host) / Path(path).relative_to(root))
+        except ValueError:
+            pass
+    return str(path)
 
 LANGUAGES = {"English": "en", "Auto-detect": "auto", "Russian": "ru", "Ukrainian": "uk", "Romanian": "ro"}
 
 st.set_page_config(page_title="Reporter Tools", page_icon="🎬", layout="wide")
 st.title("Reporter Tools")
-transcribe_tab, search_tab, qa_tab, points_tab, builder_tab = st.tabs(
-    ["🎙️ Transcribe video", "🔎 Search interviews", "💬 Questions & answers", "🎯 Central points", "🎬 Video builder"]
+with st.sidebar:
+    st.subheader("Folders")
+    if CONTENT_ERROR:
+        st.error(f"Input: not set. {CONTENT_ERROR}")
+    else:
+        st.markdown(f"**Input** (only read)  \n`{shown_path(CONTENT_ROOT, CONTENT_ROOT, HOST_INPUT)}`")
+    if OUTPUT_ERROR:
+        st.error(f"Output: {OUTPUT_ERROR}")
+    else:
+        st.markdown(f"**Output**  \n`{shown_path(OUTPUT_ROOT, OUTPUT_ROOT, HOST_OUTPUT)}`")
+    st.caption("To change them, edit `config.toml` and run `./docker-up.sh` again.")
+transcribe_tab, search_tab, qa_tab, builder_tab = st.tabs(
+    ["🎙️ Transcribe & translate", "🔎 Search interviews", "💬 Questions & answers", "🎬 Video builder"]
 )
 st.session_state.setdefault("reel", [])  # moments sent from tab 2 to tab 3, in order
 
@@ -51,89 +82,6 @@ def hms(seconds) -> str:
     h, rest = divmod(seconds, 3600)
     m, s = divmod(rest, 60)
     return f"{h:02}:{m:02}:{s:02}" if h else f"{m:02}:{s:02}"
-
-
-# =============================================================== tab 1: transcribe
-def resolve_video(value: str, work_dir: Path) -> Path:
-    """A full path, a path inside the content folder, or a Google Drive file link."""
-    value = value.strip().strip('"').strip("'")
-    if value.startswith(("http://", "https://")):
-        from google_drive import DriveFolder  # needs credentials.json (see src/scripts/google_drive.py)
-
-        return DriveFolder(value).download(value, work_dir)
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        if CONTENT_ROOT is None:
-            raise ConfigError(f"Can't look up a relative path. {CONTENT_ERROR}")
-        path = CONTENT_ROOT / value
-    if not path.is_file():
-        raise FileNotFoundError(f"No video at: {path}")
-    return path
-
-
-with transcribe_tab:
-    import transcribe_video as tv
-
-    st.write("Turn a video into subtitles with whisper. The video is only read; nothing is written to Drive.")
-    if CONTENT_ERROR:
-        st.warning(f"Paths inside the Drive content folder won't work yet. {CONTENT_ERROR}\n\n"
-                   "Full paths still work. Restart the app after editing config.toml.")
-    else:
-        where = "your Drive folder, mounted by Docker" if os.environ.get("CONTENT_DIR") else "from config.toml"
-        st.caption(f"Content folder: `{CONTENT_ROOT}`  ({where})")
-    video_input = st.text_input(
-        "Video",
-        placeholder="HearOurStories/20241107_Survivor_Olga_HearOurStories/Olga.mp4",
-        help="A path inside your Drive content folder (config.toml), a full path, or a Google Drive file link.",
-    )
-    models = tv.available_models()
-    col1, col2, col3, col4 = st.columns([2, 2, 1, 1])
-    model = col1.selectbox("Whisper model", models, index=models.index(tv.DEFAULT_MODEL) if tv.DEFAULT_MODEL in models else 0)
-    language = col2.selectbox("Spoken language", list(LANGUAGES))
-    translate = col3.checkbox("Translate to English", help="Whisper translates speech in other languages to English.")
-    max_words = col4.number_input("Words per line", 3, 15, 7, help="For the optimized SRT")
-
-    if st.button("Transcribe", type="primary", disabled=not models):
-        if not video_input.strip():
-            st.error("Enter a video path or link.")
-        else:
-            work_dir = Path(tempfile.mkdtemp(prefix="transcribe_"))
-            try:
-                with st.status("Transcribing…", expanded=True) as status:
-                    st.write("Finding the video…")
-                    video = resolve_video(video_input, work_dir)
-                    st.write(f"Video: `{video}`")
-                    bar = st.progress(0, text="Whisper progress")
-                    log = st.empty()
-                    lines: list[str] = []
-
-                    def on_log(line: str):
-                        lines.append(line)
-                        log.code("\n".join(lines[-8:]), language=None)
-
-                    result = tv.transcribe(
-                        video, work_dir, model=model, language=LANGUAGES[language], translate=translate,
-                        max_words=int(max_words),
-                        on_progress=lambda p: bar.progress(min(p, 100), text=f"Whisper progress: {p}%"),
-                        on_log=on_log,
-                    )
-                    st.session_state["transcript"] = {
-                        "name": video.stem,
-                        "srt": result["srt"].read_bytes(),
-                        "optimized": result["optimized_srt"].read_bytes(),
-                    }
-                    status.update(label="Done", state="complete")
-            except Exception as exc:  # noqa: BLE001 - show any failure in the page
-                st.error(f"Transcription failed: {exc}")
-
-    if "transcript" in st.session_state:
-        t = st.session_state["transcript"]
-        st.subheader(t["name"])
-        d1, d2 = st.columns(2)
-        d1.download_button("⬇️ Download SRT", t["srt"], f"{t['name']}.srt", "application/x-subrip")
-        d2.download_button("⬇️ Download optimized SRT", t["optimized"], f"{t['name']}_optimized.srt",
-                           "application/x-subrip", help=f"Short lines, like the main pipeline")
-        st.text_area("Preview", t["srt"].decode("utf-8", errors="replace"), height=300)
 
 
 # =============================================================== tab 2: search
@@ -149,6 +97,13 @@ def embedder():
     from embedder import Embedder
 
     return Embedder()
+
+
+@st.cache_resource(show_spinner="Loading the reranker (first time: downloads ~0.12 GB)…")
+def reranker():
+    from reranker import Reranker
+
+    return Reranker()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -194,16 +149,23 @@ with search_tab:
             collections = f1.multiselect("Collection", facets["collection"])
             roles = f2.multiselect("Role", facets["role"])
             speakers = f3.multiselect("Speaker", facets["speaker"])
-            s1, s2 = st.columns(2)
+            s1, s2, s3 = st.columns([2, 1, 1.3])
             min_score = s1.slider("Minimum similarity", 0.30, 0.90, 0.55, 0.01,
                                   help="Lower = more moments, looser matches. Check the Score column and adjust.")
             limit = s2.number_input("Max results", 10, 2000, 200, step=10)
+            use_rerank = s3.checkbox(f"Rerank the top {EC.RERANK_TOP}", value=True, key="search_rerank",
+                                     help="A small local model reads your question with each of the top results "
+                                          "and reorders them by how well they answer it (a few seconds). Tested "
+                                          "better than similarity alone.")
+            interviews_only = s3.checkbox("Interviews only", value=True, key="search_interviews",
+                                          help="Leave out English lessons, meetings and partner updates")
             submitted = st.form_submit_button("Search", type="primary")
 
         if submitted and question.strip():
             conditions = [
                 models.FieldCondition(key=key, match=models.MatchAny(any=chosen))
-                for key, chosen in (("collection", collections), ("role", roles), ("speaker", speakers))
+                for key, chosen in (("collection", collections), ("role", roles), ("speaker", speakers),
+                                    ("content_type", ["interview"] if interviews_only else []))
                 if chosen
             ]
             with st.spinner("Searching…"):
@@ -215,14 +177,22 @@ with search_tab:
                     with_payload=True,
                     query_filter=models.Filter(must=conditions) if conditions else None,
                 ).points
+            rr_scores = [None] * len(hits)
+            if use_rerank and hits:
+                from reranker import rerank
+
+                with st.spinner(f"Reranking the top {min(len(hits), EC.RERANK_TOP)}…"):
+                    hits, rr_scores = rerank(reranker(), question, hits, text=lambda h: h.payload.get("text", ""))
             rows = []
-            for h in hits:
+            for h, rr in zip(hits, rr_scores):
                 p = h.payload
                 # Times in the actual video file: source_start is where the chunk begins in the source
                 # (start/end are on the cleaned document's timeline and can be offset from the video).
                 video_start = float(p.get("source_start") if p.get("source_start") is not None else p.get("start") or 0)
                 video_end = video_start + float(p.get("end") or 0) - float(p.get("start") or 0)
                 rows.append({
+                    "Rank": len(rows) + 1,
+                    "Rerank": round(rr, 2) if rr is not None else None,
                     "Score": round(h.score, 3),
                     "Video": p.get("title"),
                     "Speaker": p.get("speaker"),
@@ -264,7 +234,10 @@ with search_tab:
                     on_select="rerun", selection_mode="multi-row", key="results_table",
                     column_config={
                         "Text": st.column_config.TextColumn(width="large"),
-                        "Score": st.column_config.NumberColumn(format="%.3f"),
+                        "Score": st.column_config.NumberColumn("Similarity", format="%.3f"),
+                        "Rerank": st.column_config.NumberColumn(
+                            format="%.2f", help="Reranker score: higher = answers the question better. "
+                                                "Empty = below the reranked top results (similarity order)."),
                     },
                 )
                 picked = table.selection.rows if table is not None else []
@@ -515,197 +488,6 @@ with qa_tab:
                                "Open the 🎬 Video builder tab.")
 
 
-# =============================================================== tab 4: central points
-with points_tab:
-    import central_points as CP
-
-    st.write("Group every interview answer by its **central point** (answer-driven), find the sentence that makes "
-             "the point, and list a clip for each: up to 10 s of the question, then 10–15 s of the answer around "
-             "that sentence. Review it, then download the **master CSV** (with Google Drive paths).")
-    if not QA_SENTENCES.exists():
-        st.warning("No transcript data yet: build it first: ./build-search-index.sh (see HOWTO.md).")
-    else:
-        st.session_state.setdefault(
-            "cp_points", pd.DataFrame({"Central point": list(CP.DEFAULT_POINTS),
-                                       "What it sounds like": list(CP.DEFAULT_POINTS.values())}))
-        with st.expander(f"Central points ({len(st.session_state['cp_points'])}) — click to edit, add or remove"):
-            st.caption("Write the description the way a speaker would say it: that matches best. "
-                       "Add rows at the bottom; select a row and press Delete to remove it.")
-            edited_points = st.data_editor(
-                st.session_state["cp_points"], num_rows="dynamic", hide_index=True, width="stretch",
-                key="cp_points_editor",
-                column_config={"What it sounds like": st.column_config.TextColumn(width="large")},
-            )
-            if st.button("↩️ Reset to the default points", key="cp_reset"):
-                st.session_state.pop("cp_points", None)
-                st.session_state.pop("cp_points_editor", None)
-                st.rerun()
-
-        o1, o2, o3, o4 = st.columns([1, 1, 1, 1.2])
-        cp_min = o1.slider("How clearly it must make the point", 0.60, 0.90, 0.70, 0.01, key="cp_min",
-                           help="Higher = fewer, clearer answers. 0.70 keeps most real answers; below that it gets noisy")
-        cp_q = o2.number_input("Question clip (s)", 0.0, 30.0, 10.0, step=1.0, key="cp_q")
-        cp_a = o3.slider("Answer clip (s)", 3, 60, (10, 15), key="cp_a",
-                         help="Around the central sentence, on sentence boundaries")
-        cp_skip = o4.checkbox("Skip internal meetings and English lessons", value=True, key="cp_skip",
-                              help="Board meeting and the English-lesson recordings aren't interviews")
-
-        if st.button("🎯 Find central points", type="primary", key="cp_go"):
-            pts = {str(r["Central point"]).strip(): str(r["What it sounds like"]).strip()
-                   for _, r in edited_points.iterrows()
-                   if str(r.get("Central point") or "").strip() and str(r.get("What it sounds like") or "").strip()}
-            if not pts:
-                st.error("Add at least one central point (name and description).")
-            else:
-                st.session_state["cp_points"] = edited_points
-
-                def rel_video(source_file: str) -> str:
-                    from montage import find_video_for_srt
-
-                    if CONTENT_ROOT is None:
-                        return ""
-                    v = find_video_for_srt(CONTENT_ROOT / source_file)
-                    return str(v.relative_to(CONTENT_ROOT)) if v else ""
-
-                with st.status("Finding central points…", expanded=True) as status:
-                    pairs, _ = qa_index(QA_SENTENCES.stat().st_mtime)
-                    bar = st.progress(0.0, text="Reading answers (first time ~2 min, then saved)…")
-                    df = CP.find_central_points(
-                        pairs, embedder()._embed, pts, min_score=cp_min,
-                        exclude_roles=CP.DEFAULT_EXCLUDE_ROLES if cp_skip else (),
-                        question_s=cp_q, answer_min_s=cp_a[0], answer_max_s=cp_a[1], video_path=rel_video,
-                        on_progress=lambda d, t: bar.progress(d / t, text=f"Reading answers: {d}/{t} sentences"),
-                    )
-                    bar.progress(1.0, text="Done")
-                    status.update(label=f"{len(df)} answers matched to {df['central_point'].nunique() if len(df) else 0} "
-                                        "central points", state="complete")
-                st.session_state["cp_results"] = df
-                for k in [k for k in st.session_state if str(k).startswith("cp_table")]:
-                    del st.session_state[k]
-
-        df = st.session_state.get("cp_results")
-        if df is not None:
-            if df.empty:
-                st.info("No answers matched. Lower “How clearly it must make the point”.")
-            else:
-                st.subheader("Summary")
-                summ = CP.summary(df)
-                summ["answer_seconds"] = summ["answer_seconds"].map(lambda s: hms(s))
-                st.dataframe(summ.rename(columns={"central_point": "Central point", "answers": "Answers",
-                                                  "people": "People", "answer_seconds": "Answer time"}),
-                             hide_index=True, width="stretch")
-
-                st.subheader("Master CSV")
-                show = st.multiselect("Show central points", list(dict.fromkeys(df["central_point"])),
-                                      key="cp_show", placeholder="All")
-                st.caption("Review here: untick **include** to drop a clip, edit **highlight** (the on-screen "
-                           "“Name: point” line). Your edits go into the CSV download.")
-                view = df if not show else df[df["central_point"].isin(show)]
-                cols = ["central_point", "rank_in_point", "include", "score", "highlight", "speaker", "role",
-                        "question", "question_start", "answer_clip_start", "answer_clip_end", "answer_clip_s",
-                        "video_drive_path", "central_sentence", "also_about", "full_answer"]
-                table = view.assign(include=view["include"].eq("yes"))[cols]
-                edited = st.data_editor(
-                    table, hide_index=True, width="stretch", key="cp_table_" + "|".join(show),
-                    disabled=[c for c in cols if c not in ("include", "highlight")],
-                    column_config={
-                        "include": st.column_config.CheckboxColumn("include", width="small"),
-                        "score": st.column_config.NumberColumn(format="%.2f", width="small"),
-                        "highlight": st.column_config.TextColumn(width="medium"),
-                        "full_answer": st.column_config.TextColumn(width="large"),
-                    },
-                )
-                # put the edits back into the full result, so the download has every row
-                full = df.copy()
-                full.loc[edited.index, "include"] = edited["include"].map({True: "yes", False: "no"})
-                full.loc[edited.index, "highlight"] = edited["highlight"]
-                st.session_state["cp_results"] = full
-                kept = int(full["include"].eq("yes").sum())
-                st.download_button(f"⬇️ Download master CSV ({kept} included of {len(full)})",
-                                   full.to_csv(index=False).encode("utf-8"), "central_points_master.csv",
-                                   "text/csv", type="primary")
-                if CONTENT_ERROR:
-                    st.caption("Video paths are empty until the Drive folder is set in config.toml.")
-
-                # ---- one folder per central point in the output folder
-                st.subheader("Generate per central point")
-                try:
-                    from project_config import output_dir
-
-                    out_root, out_error = output_dir(), None
-                except ConfigError as exc:
-                    out_root, out_error = None, str(exc)
-                if out_error:
-                    st.error(f"Can't save: {out_error}")
-                else:
-                    shown = str(out_root).split("Shared drives/", 1)[-1] if "Shared drives/" in str(out_root) \
-                        else str(out_root)
-                    st.caption(f"Saved to **{shown}/<central point>/** "
-                               f"({'your Drive folder, mounted by Docker' if os.environ.get('OUTPUT_DIR') else 'output_dir in config.toml'}). "
-                               "Only included rows are saved, best match first.")
-                    v1, v2, v3 = st.columns([1, 1.2, 1.6])
-                    cp_size = v1.selectbox("Video size", ["1280×720", "1920×1080"], key="cp_size")
-                    cp_burn = v2.checkbox("Burn transcript into the video", value=True, key="cp_burn",
-                                          help="Off: the transcript comes as a separate .srt (add it on YouTube / "
-                                               "in an editor). On: also drawn on the video")
-                    cp_question = v3.radio("Interviewer's question", ["once", "none", "each"], horizontal=True,
-                                           key="cp_question",
-                                           format_func={"once": "Once, at the start", "none": "None",
-                                                        "each": "Before every answer"}.get)
-                    for i, point in enumerate(dict.fromkeys(full["central_point"])):
-                        rows = full[full["central_point"] == point]
-                        n_in = int(rows["include"].eq("yes").sum())
-                        secs = rows.loc[rows["include"].eq("yes"), "answer_clip_s"].sum()
-                        with st.container(border=True):
-                            c_name, c_csv, c_vid = st.columns([3, 1, 1])
-                            need = cloud_download_size(rows.loc[rows["include"].eq("yes"), "video_drive_path"])
-                            c_name.markdown(f"**{point}**  \n{n_in} clips · {rows['speaker'].nunique()} people · "
-                                            f"{hms(secs)} of answers · "
-                                            + (f"⬇️ needs {need} from Drive" if need else "✅ videos on this computer")
-                                            + f"  \n`{CP.folder_name(point)}/`")
-                            if c_csv.button("📄 Generate CSV", key=f"cp_csv_{i}", disabled=n_in == 0):
-                                try:
-                                    path = CP.save_point_csv(full, point, out_root)
-                                    c_name.success(f"Saved {n_in} clips → `{CP.folder_name(point)}/{path.name}`")
-                                except Exception as exc:  # noqa: BLE001
-                                    c_name.error(f"Couldn't save: {exc}")
-                            if c_vid.button("🎬 Generate video", key=f"cp_vid_{i}", disabled=n_in == 0 or CONTENT_ROOT is None,
-                                            help="One video for this point (the answers, best first), each clip "
-                                                 "also as its own file in clips/, plus transcript SRT, "
-                                                 "“Name: point” SRT, MP3 and clips.csv"):
-                                st.session_state["cp_make_video"] = point
-                    point = st.session_state.pop("cp_make_video", None)
-                    if point:
-                        import point_video as PV
-
-                        rows = PV.point_rows(full, point)
-                        videos = [PV.video_on_disk(p, CONTENT_ROOT) for p in rows["video_drive_path"]]
-                        missing = rows.loc[[v is None or not v.exists() for v in videos], "speaker"].tolist()
-                        if missing:
-                            st.warning(f"Skipping {len(missing)} clip(s) with no video next to the transcript: "
-                                       + ", ".join(missing))
-                        try:
-                            with st.status(f"Making the video for “{point}”…", expanded=True) as status:
-                                download_from_drive([v for v in videos if v is not None and v.exists()], status)
-                                status.update(label=f"Cutting and joining clips for “{point}”…")
-                                bar = st.progress(0.0)
-                                sents = sentences_df()
-                                result = PV.build_point_video(
-                                    rows, point, out_root, CONTENT_ROOT,
-                                    lambda src, s, e: captions_for(sents, src, s, e) if sents is not None else [],
-                                    size=(1920, 1080) if cp_size.startswith("1920") else (1280, 720),
-                                    burn_captions=cp_burn, snap_to_pauses=True, question=cp_question,
-                                    on_progress=lambda d, n, name: bar.progress(d / n, text=f"{d}/{n}  {name}"),
-                                )
-                                status.update(label=f"Video ready: {point}", state="complete")
-                            st.success(f"Saved to `{CP.folder_name(point)}/`: "
-                                       + ", ".join(f"`{p.name}`" for p in result.values())
-                                       + f" ({len(list(result['clips'].glob('*.mp4')))} clip files in `clips/`)")
-                            st.video(str(result["video"]))
-                        except Exception as exc:  # noqa: BLE001
-                            st.error(f"Couldn't make the video for “{point}”: {exc}")
-
-
 # =============================================================== tab 5: video builder
 def video_for(item: dict):
     from montage import find_video_for_srt
@@ -810,3 +592,181 @@ with builder_tab:
         st.subheader("Result")
         st.video(str(result))
         st.download_button("⬇️ Download video", result.read_bytes(), result.name, "video/mp4")
+
+
+# =============================================================== tab 1: transcribe & translate
+# (last in the file because "Convert to embeddings" uses the search index and model opened above)
+def output_folder_from(text: str) -> Path:
+    """The folder typed by the person -> a folder the app can write. Raises ValueError with what to do."""
+    import add_videos as AV
+
+    p = Path(AV.clean_typed_path(text)).expanduser()
+    if not str(text).strip():
+        raise ValueError("Enter an output folder.")
+    if HOST_OUTPUT and OUTPUT_ROOT is not None:        # Docker: only the mounted output folder is writable
+        try:
+            p = OUTPUT_ROOT / p.relative_to(HOST_OUTPUT)
+        except ValueError:
+            if not (OUTPUT_ROOT == p or OUTPUT_ROOT in p.parents):
+                raise ValueError(f"The app runs in Docker, so it can only save inside your output folder:\n"
+                                 f"{HOST_OUTPUT}\nPick a folder inside it (it is created if needed), or change "
+                                 "output_dir in config.toml and run ./docker-up.sh again.")
+    for root, host in ((CONTENT_ROOT, HOST_INPUT),):
+        for base in (root, Path(host) if host else None):
+            if base is not None and (p == base or base in p.parents):
+                raise ValueError("That folder is inside the input folder, which is never written to. "
+                                 "Pick a folder outside it.")
+    if not p.is_absolute():
+        raise ValueError("Use a full path, e.g. /Users/you/Documents/subtitles")
+    if not p.exists():
+        anchor = OUTPUT_ROOT if (OUTPUT_ROOT is not None and OUTPUT_ROOT in p.parents) else p.parent
+        if not anchor.exists():
+            raise ValueError(f"The folder above it doesn't exist: {shown_path(p.parent, OUTPUT_ROOT, HOST_OUTPUT)}")
+        p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+with transcribe_tab:
+    import add_videos as AV
+    import transcribe_video as tv
+
+    st.write("Turn a video into subtitles, translated to English if you like. Save them to a folder, then "
+             "**Convert to embeddings** to make the video searchable. The video itself is only read.")
+    video_input = st.text_input(
+        "Video", key="tr_video",
+        placeholder="Folder/Interview.mp4  (inside the input folder)  or a full path",
+        help="A path inside your input folder or the full path. On a Mac, right-click the file, hold ⌥ Option, "
+             "then Copy … as Pathname.")
+    if st.button("Check video", key="tr_check"):
+        st.session_state.pop("tr_result", None)
+        try:
+            st.session_state["tr_info"] = AV.check_video(video_input, CONTENT_ROOT,
+                                                         OUTPUT_ROOT or (REPO / "outputs"), HOST_INPUT)
+        except Exception as exc:  # noqa: BLE001
+            st.session_state.pop("tr_info", None)
+            st.error(str(exc))
+    info = st.session_state.get("tr_info")
+    if info is not None and AV.clean_typed_path(video_input) != info.shown:
+        info = None                                     # the path was changed: check again
+
+    if info is not None:
+        length = hms(info.seconds) if info.seconds else ("unknown until downloaded" if info.in_cloud else "unknown")
+        where = f"`{info.rel}` in the input folder" if info.rel else f"`{info.shown}` (outside the input folder)"
+        st.success(f"Found {where} · {info.size / 1e6:,.0f} MB · {length}"
+                   + (" · in Google Drive's cloud: it downloads first" if info.in_cloud else ""))
+        if info.existing:
+            st.info("Subtitles already exist for this video: " + ", ".join(f"`{x}`" for x in info.existing))
+
+        models = tv.available_models()
+        c1, c2, c3 = st.columns([2, 2, 1])
+        model = c1.selectbox("Whisper model", models, key="tr_model",
+                             index=models.index(tv.DEFAULT_MODEL) if tv.DEFAULT_MODEL in models else 0)
+        language = c2.selectbox("Spoken language", list(LANGUAGES), key="tr_lang",
+                                index=list(LANGUAGES).index("Auto-detect"))
+        max_words = c3.number_input("Words per line", 3, 15, 7, key="tr_words", help="For the short-line SRT")
+        t1, t2 = st.columns(2)
+        translate = t1.checkbox("Translate to English", value=True, key="tr_translate",
+                                help="Search and captions work in English. Whisper translates other languages.")
+        keep_original = t2.checkbox("Also keep the original-language subtitles", value=True, key="tr_keep",
+                                    disabled=not translate,
+                                    help="Whisper runs twice (once to transcribe, once to translate), unless the "
+                                         "speech is already English")
+
+        save_mode = st.radio("Output", ["Save to a folder", "Download only"], horizontal=True, key="tr_save",
+                             index=0 if OUTPUT_ROOT is not None else 1)
+        out_folder, out_error = None, None
+        if save_mode == "Save to a folder":
+            default = shown_path(info.out_folder, OUTPUT_ROOT, HOST_OUTPUT)
+            out_text = st.text_input("Output folder", value=default, key=f"tr_out_{info.shown}",
+                                     help="Where the subtitles are saved. The default keeps the video's folder "
+                                          "path, inside the output folder.")
+            try:
+                out_folder = output_folder_from(out_text)
+            except ValueError as exc:
+                out_error = str(exc)
+                st.error(out_error)
+
+        passes = 1 if not translate else (2 if keep_original else 1)
+        st.caption(f"Whisper runs {'once' if passes == 1 else 'up to twice'}; on a laptop each pass can take about "
+                   "as long as the video, or longer.")
+        if st.button("Transcribe", type="primary", key="tr_go", disabled=not models or bool(out_error)):
+            work = None
+            try:
+                with st.status("Transcribing…", expanded=True) as status:
+                    if out_folder is None:
+                        work = Path(tempfile.mkdtemp(prefix="transcribe_"))
+                    bar = st.progress(0, text="Starting…")
+                    log_box = st.empty()
+                    lines: list[str] = []
+
+                    def on_log(line: str):
+                        lines.append(line)
+                        log_box.code("\n".join(lines[-8:]), language=None)
+
+                    saved = AV.transcribe_and_save(
+                        info, out_folder or work, model=model, language=LANGUAGES[language], translate=translate,
+                        keep_original=keep_original, max_words=int(max_words), on_log=on_log,
+                        on_progress=lambda label, p: bar.progress(min(p, 100), text=f"{label}: {p}%"))
+                    status.update(label="Done", state="complete")
+                st.session_state["tr_result"] = {
+                    "saved": saved, "kept": out_folder is not None, "shown": info.shown,
+                    "files": {k: (Path(v).name, Path(v).read_bytes()) for k, v in saved.items()
+                              if k in ("srt", "optimized", "original") and v},
+                }
+            except Exception as exc:  # noqa: BLE001 - show any failure in the page
+                st.error(f"Transcription failed: {exc}")
+
+    res = st.session_state.get("tr_result")
+    if res and info is not None and res["shown"] == info.shown:
+        saved = res["saved"]
+        st.subheader(info.path.stem)
+        lang = saved.get("language") or "?"
+        st.caption(f"Spoken language: {lang} · subtitles in {'English' if saved['english'] else lang}")
+        if res["kept"]:
+            st.success("Saved in " + f"`{shown_path(saved['folder'], OUTPUT_ROOT, HOST_OUTPUT)}`: "
+                       + ", ".join(f"`{name}`" for name, _ in res["files"].values()))
+        cols = st.columns(len(res["files"]))
+        labels = {"srt": "⬇️ Subtitles (SRT)", "optimized": "⬇️ Short-line SRT", "original": "⬇️ Original language"}
+        for col, (key, (name, data)) in zip(cols, res["files"].items()):
+            col.download_button(labels[key], data, name, "application/x-subrip", key=f"tr_dl_{key}")
+        st.text_area("Preview", res["files"]["srt"][1].decode("utf-8", errors="replace"), height=220)
+
+        st.markdown("**Make it searchable**")
+        if not saved["english"]:
+            st.warning("These subtitles aren't in English. Search works best on English: tick "
+                       "“Translate to English” and transcribe again first.")
+        reason = ("the output folder isn't set" if OUTPUT_ROOT is None else
+                  "only videos inside the input folder can be added (clips are cut from there)" if not info.searchable
+                  else "")
+        if reason:
+            st.caption(f"Convert to embeddings isn't available: {reason}.")
+        if st.button("🧠 Convert to embeddings", key="tr_embed", disabled=bool(reason),
+                     help="Runs the cleaning (duplicates, whisper loops, filler), splits into sentences and "
+                          "chunks, and embeds only new or changed chunks into the search index"):
+            try:
+                with st.status("Adding to search…", expanded=True) as status:
+                    copy = AV.search_copy(info, saved["optimized"], OUTPUT_ROOT)
+                    st.write(f"Search copy: `{shown_path(copy, OUTPUT_ROOT, HOST_OUTPUT)}`")
+                    summary = AV.update_search(OUTPUT_ROOT, client=qdrant_client(), embedder=embedder(),
+                                               log=st.write)
+                    status.update(label="Added to search", state="complete")
+                st.cache_data.clear()            # filters, Q&A and captions read the new data
+                st.success(f"Done: {summary['embedded']} new or changed chunk(s) embedded, "
+                           f"{summary['total']} moments now searchable. Try it in 🔎 Search interviews.")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Couldn't add it to search: {exc}")
+
+    with st.expander("Add everything saved in the output folder to search"):
+        added = AV.added_transcripts(OUTPUT_ROOT) if OUTPUT_ROOT is not None else {}
+        st.write(f"{len(added)} transcript(s) saved for search in "
+                 f"`{shown_path(OUTPUT_ROOT / AV.TRANSCRIPTS, OUTPUT_ROOT, HOST_OUTPUT) if OUTPUT_ROOT else '—'}`.")
+        if st.button("🧠 Convert all to embeddings", key="tr_embed_all", disabled=not added):
+            try:
+                with st.status("Adding to search…", expanded=True) as status:
+                    summary = AV.update_search(OUTPUT_ROOT, client=qdrant_client(), embedder=embedder(), log=st.write)
+                    status.update(label="Added to search", state="complete")
+                st.cache_data.clear()
+                st.success(f"{summary['embedded']} chunk(s) embedded, {summary['total']} moments searchable.")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Couldn't add them to search: {exc}")
+

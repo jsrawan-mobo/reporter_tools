@@ -5,9 +5,9 @@ the answers, with the interviewer's question shown once at the start (question="
 never ("none"), or before every answer ("each"). Writes into <out_root>/<point>/:
 
     <point>.mp4              all the clips joined
-    clips/                   the same clips as separate files: "01 Irina.mp4", "01 Irina (question).mp4", ...
+    clips/                   the same clips as separate files: "01 <speaker>.mp4", "01 <speaker> (question).mp4", ...
     <point>.srt              what is said, timed to the video (the transcript: whisper's rough translation)
-    <point>_highlights.srt   one line per answer: "Irina: They took it all away from me"
+    <point>_highlights.srt   one line per answer: "<speaker>: <the line that makes the point>"
     <point>.mp3              the audio
     clips.csv                the clips, with where each one sits in the video (film_start / film_end)
 

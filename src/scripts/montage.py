@@ -1,7 +1,7 @@
 """Cut moments out of interview videos and join them into one video, with captions burned in.
 
   from montage import Clip, build_montage
-  clips = [Clip(video=Path(".../Olga_Survivor.mp4"), start=812.0, end=870.5, captions=[(812.4, 815.0, "We left at night."), ...])]
+  clips = [Clip(video=Path(".../Speaker_A.mp4"), start=812.0, end=870.5, captions=[(812.4, 815.0, "<caption text>"), ...])]
   build_montage(clips, "out.mp4")
 
 Only ffmpeg's built-in filters are used (no libass/drawtext), so it works with any ffmpeg build:
@@ -38,7 +38,7 @@ class Clip:
 # ------------------------------------------------------------------ finding videos
 
 def find_video_for_srt(srt_path: Path) -> Optional[Path]:
-    """The video next to a transcript: Olga_Survivor.wav_optimized.srt -> Olga_Survivor.mp4."""
+    """The video next to a transcript: Speaker_A.wav_optimized.srt -> Speaker_A.mp4."""
     folder = srt_path.parent
     stem = _SRT_SUFFIX.sub("", srt_path.name)
     for ext in VIDEO_EXTS:

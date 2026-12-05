@@ -24,7 +24,7 @@ def fix_typos(s: str) -> str:
 
 def video_key(file_name: str) -> str:
     """'Anna_Thriver.wav_optimized.srt' -> 'Anna_Thriver'."""
-    k = re.sub(r"\(\d+\)", "", file_name)
+    k = re.sub(r"\(\d+\)", "", re.sub(r"^copy of\s+", "", file_name, flags=re.I))
     k = re.sub(r"\.srt$", "", k, flags=re.I)
     k = re.sub(r"_optimized$", "", k, flags=re.I)
     return re.sub(r"\.(wav|mp4|mov|m4a|mp3)$", "", k, flags=re.I)
@@ -58,7 +58,7 @@ def first_match(rules, text: str, default=None):
 
 
 def speaker_of(key: str, role: str | None) -> str | None:
-    """'Kevin_USA_Volunteer' -> 'Kevin'; 'Engineer_Family_Survivor' -> None (no person name)."""
+    """'Alex_USA_Volunteer' -> 'Alex'; 'Engineer_Family_Survivor' -> None (no person name)."""
     words = [w for w in re.split(r"[_\-\s.]+", key) if w]
     words = [w for w in words if w.lower() not in C.NON_NAME_TOKENS and not re.search(r"\d", w)
              and (role is None or w.lower() != role.lower())]

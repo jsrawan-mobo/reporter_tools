@@ -38,6 +38,10 @@ embedding_dim = 768
 # Qdrant collection name, and a Qdrant server URL ('' = a local folder: src/embeddings/qdrant_data)
 collection = 'interview_chunks'
 qdrant_url = ''
+# Reranker: rescores the top search results by reading the question and each result together
+# (local, ~0.12 GB, downloads once). Tested better than embedding order alone. rerank_top = how many.
+reranker = 'Xenova/ms-marco-MiniLM-L-12-v2'
+rerank_top = 50
 
 [whisper]
 # Default model / language for transcribing (models live in src/scripts/whisper.cpp/models/)
@@ -52,3 +56,10 @@ root_folder = ''
 [qa_longform]
 # Name shown on the interviewer's questions in long-form Q&A captions.
 interviewer = 'Jag'
+
+[llm]
+# Models for the LLM comparison (src/scripts/llm_compare.py --models ...). Local models run in Ollama
+# (https://ollama.com, then e.g.  ollama pull llama3.1:8b): nothing leaves your computer.
+# gemini:<model> / openai:<model> send interview transcripts to Google / OpenAI: only with approval.
+# Their keys go in .env (git-ignored): GEMINI_API_KEY=...  OPENAI_API_KEY=...
+models = ['none', 'ollama:llama3.1:8b', 'ollama:qwen2.5:7b']

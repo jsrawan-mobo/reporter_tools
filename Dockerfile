@@ -1,4 +1,4 @@
-# Reporter tools: the 5-tab Streamlit dashboard (ui/app.py) + all scripts, with ffmpeg and whisper.cpp.
+# Reporter tools: the Streamlit dashboard (ui/app.py) + all scripts, with ffmpeg and whisper.cpp.
 #
 # Easiest start (Mac/Linux): ./docker-up.sh   -> builds, starts, waits until the dashboard is up.
 # Or by hand: see docker-compose.yml (it mounts your Drive folder, the search index and the models).
@@ -58,26 +58,19 @@ RUN pip install "poetry==2.5.1"
 WORKDIR /app
 
 # Install dependencies first, so code changes don't reinstall them on every build.
-#
-# spacy and torch are skipped in the image: no code imports them, the locked
-# spacy (3.8.4) has no Linux-ARM package (Apple-silicon Macs can't install it),
-# and torch adds several GB of GPU libraries. This edits only the image's copy of
-# pyproject.toml/poetry.lock; every other package keeps its locked version.
-# If code starts using spacy or torch, delete the `poetry remove` line.
 COPY pyproject.toml poetry.lock ./
-RUN poetry remove spacy torch --lock \
- && poetry install --no-root \
+RUN poetry install --no-root \
  && python -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)" \
  && rm -rf /root/.cache
 
 # App code (data folders are excluded by .dockerignore and mounted at run time)
-COPY index.py config.example.toml ./
-COPY pages ./pages
+COPY config.example.toml ./
 COPY ui ./ui
 COPY docker ./docker
 COPY src/project_config.py ./src/
 COPY src/scripts/*.py ./src/scripts/
 COPY src/embeddings ./src/embeddings
+COPY src/llm ./src/llm
 COPY src/clean_and_chunk ./src/clean_and_chunk
 
 # transcribe_video.py / whisper_output_splitter.py call ./whisper.cpp/main from src/scripts

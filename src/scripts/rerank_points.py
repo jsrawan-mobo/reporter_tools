@@ -23,10 +23,10 @@ rerank.json:
   "rubric": "1-5 each: on_topic, emotion, clarity, quotable",
   "opener": {"candidate": 3, "start": 27.0, "end": 32.0, "text": "Why did you decide to join the mission?"},
   "clips": [   # in film order
-    {"candidate": 1, "speaker": "Rodica", "start": 112.0, "end": 132.0,
-     "highlight": "Rodica: It was tiring, almost unbearable", "scores": [5, 4, 5, 4], "reason": "..."}
+    {"candidate": 1, "speaker": "Speaker A", "start": 112.0, "end": 132.0,
+     "highlight": "Speaker A: <the line that makes the point>", "scores": [5, 4, 5, 4], "reason": "..."}
   ],
-  "dropped": [{"candidate": 4, "speaker": "Yulia", "scores": [3, 2, 2, 2], "reason": "..."}]
+  "dropped": [{"candidate": 4, "speaker": "Speaker B", "scores": [3, 2, 2, 2], "reason": "..."}]
 }
 "candidate" is the `order` column of the point's clips.csv in output_dir; "start"/"end" are seconds in
 the source video ("opener" can be null for no question). A clip (or the opener) may borrow a candidate

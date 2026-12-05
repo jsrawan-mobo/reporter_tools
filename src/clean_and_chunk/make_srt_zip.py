@@ -3,7 +3,7 @@ in clean_and_chunk/data/, ready for run.py.
 
 Read-only on Google Drive: files are only read, never changed, moved or deleted.
 Paths inside the zip are relative to the content folder (e.g.
-"HearOurStories/20241107_Survivor_Olga_HearOurStories/Olga.wav_optimized.srt"),
+"<collection>/<date>_<role>_<name>_<collection>/<name>.wav_optimized.srt"),
 which is the layout run.py reads its metadata from.
 
     poetry run python src/clean_and_chunk/make_srt_zip.py              # make the zip
@@ -15,6 +15,10 @@ The content folder comes from content_dir in config.toml (repo root); --src over
 The new zip is named optimized_srts_<date-time>.zip. run.py uses the newest zip in
 data/, so after this just run:  poetry run python src/clean_and_chunk/run.py
 Older zips are kept; delete them yourself when you no longer need them.
+
+Transcripts made in the dashboard's "Add videos" tab are saved in <output_dir>/transcripts/ (the input
+folder is read-only) under the same folder path as their video; they are added to the zip too, and win
+over a transcript with the same path in the content folder.
 """
 from __future__ import annotations
 
@@ -45,6 +49,20 @@ def find_srts(src: Path) -> list[Path]:
     return sorted(found)
 
 
+def added_transcripts() -> dict[str, Path]:
+    """Transcripts saved by the dashboard's Add videos tab (see src/scripts/add_videos.py)."""
+    try:
+        from project_config import output_dir
+        root = output_dir() / "transcripts"
+    except (ConfigError, OSError):
+        return {}
+    if not root.is_dir():
+        return {}
+    pattern = re.compile(C.SRT_PATTERN, re.I)
+    return {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*.srt"))
+            if pattern.search(p.name) and p.relative_to(root).parts[0] != "_outside-input"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--src", help="content folder to search (default: content_dir in config.toml)")
@@ -62,20 +80,24 @@ def main() -> int:
         return 1
 
     print(f"Searching {src} ...")
-    srts = find_srts(src)
-    if not srts:
+    files = {p.relative_to(src).as_posix(): p for p in find_srts(src)}   # path in the zip -> file
+    added = added_transcripts()
+    if added:
+        print(f"+ {len(added)} transcript(s) added in the dashboard (output folder)")
+        files.update(added)
+    if not files:
         print("No *_optimized.srt files found.", file=sys.stderr)
         return 1
 
-    by_folder = Counter(p.relative_to(src).parts[0] if len(p.relative_to(src).parts) > 1 else "(top level)" for p in srts)
-    print(f"Found {len(srts)} transcript(s):")
+    by_folder = Counter(name.split("/")[0] if "/" in name else "(top level)" for name in files)
+    print(f"Found {len(files)} transcript(s):")
     for folder, n in sorted(by_folder.items()):
         print(f"  {n:4}  {folder}")
 
     if a.dry_run:
         print()
-        for p in srts:
-            print("  " + p.relative_to(src).as_posix())
+        for name in sorted(files):
+            print("  " + name)
         print("\nDry run: nothing written.")
         return 0
 
@@ -86,21 +108,20 @@ def main() -> int:
     failed = []
     try:
         with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            for i, p in enumerate(srts, 1):
-                arcname = p.relative_to(src).as_posix()
+            for i, (arcname, p) in enumerate(sorted(files.items()), 1):
                 try:
                     z.write(p, arcname)  # Drive for Desktop fetches online-only files on read
                 except OSError as e:
                     failed.append((arcname, e))
                     print(f"  FAILED {arcname}: {e}", file=sys.stderr)
-                if i % 25 == 0 or i == len(srts):
-                    print(f"  {i}/{len(srts)} added")
+                if i % 25 == 0 or i == len(files):
+                    print(f"  {i}/{len(files)} added")
         partial.replace(out)
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
 
-    print(f"\nWrote {out} ({out.stat().st_size / 1024:.0f} KB, {len(srts) - len(failed)} file(s))")
+    print(f"\nWrote {out} ({out.stat().st_size / 1024:.0f} KB, {len(files) - len(failed)} file(s))")
     if failed:
         print(f"{len(failed)} file(s) could not be read (listed above) - are you online? Run again to retry.")
         return 1

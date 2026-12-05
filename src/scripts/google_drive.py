@@ -9,12 +9,12 @@ From Python
 
   drive = DriveFolder("<company folder link>")      # or set DRIVE_ROOT_FOLDER in .env
 
-  text = drive.read_text("Interviews/Day 1/anna.srt")       # into memory, nothing saved
-  data = drive.read_bytes("Interviews/Day 1/anna.srt")
-  path = drive.download("Interviews/Day 1/anna.mp4")        # temp file, returns its path
-  path = drive.download("Interviews/Day 1/anna.mp4", "videos/anna.mp4")  # to a chosen path
+  text = drive.read_text("Interviews/Day 1/speaker_a.srt")       # into memory, nothing saved
+  data = drive.read_bytes("Interviews/Day 1/speaker_a.srt")
+  path = drive.download("Interviews/Day 1/speaker_a.mp4")        # temp file, returns its path
+  path = drive.download("Interviews/Day 1/speaker_a.mp4", "videos/speaker_a.mp4")  # to a chosen path
 
-  drive.exists("Interviews/Day 1/anna.srt")                 # True / False
+  drive.exists("Interviews/Day 1/speaker_a.srt")                 # True / False
   drive.list("Interviews/Day 1")                            # names in that folder
 
 Paths are relative to the root folder and use "/" like normal paths. A Drive file
@@ -23,8 +23,8 @@ link works anywhere a path does: drive.read_text("https://drive.google.com/file/
 Command line (run from src/scripts)
 -----------------------------------
   python google_drive.py ls   "Interviews/Day 1"
-  python google_drive.py cat  "Interviews/Day 1/anna.srt"
-  python google_drive.py get  "Interviews/Day 1/anna.mp4" -o anna.mp4
+  python google_drive.py cat  "Interviews/Day 1/speaker_a.srt"
+  python google_drive.py get  "Interviews/Day 1/speaker_a.mp4" -o speaker_a.mp4
   (add --root "<folder link>" if DRIVE_ROOT_FOLDER isn't set)
 
 Access
@@ -306,7 +306,7 @@ class DriveFolder:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Read single files from a private Google Drive folder by path.",
-        epilog='Example: python google_drive.py cat "Interviews/Day 1/anna.srt"',
+        epilog='Example: python google_drive.py cat "Interviews/Day 1/speaker_a.srt"',
     )
     parser.add_argument("--root", help="Root folder link/ID (default: DRIVE_ROOT_FOLDER)")
     sub = parser.add_subparsers(dest="command", required=True)

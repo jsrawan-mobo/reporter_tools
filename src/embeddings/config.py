@@ -24,6 +24,11 @@ QUERY_PREFIX = "search_query: "
 BATCH_SIZE = 32
 MODEL_CACHE = Path(os.environ.get("FASTEMBED_CACHE", Path.home() / ".cache" / "fastembed"))  # (env)
 
+# --- reranking (reranker.py) --------------------------------------------------
+# A small cross-encoder rescores the top search results; tested best of the options (fast, local).
+RERANKER = setting("search", "reranker", "Xenova/ms-marco-MiniLM-L-12-v2", env="RERANKER_MODEL")
+RERANK_TOP = int(setting("search", "rerank_top", 50))   # how many of the top results it rescores
+
 # --- Qdrant ------------------------------------------------------------------
 # Local on-disk Qdrant: no server or Docker needed (one program at a time can open it).
 QDRANT_PATH = Path(os.environ.get("QDRANT_PATH", HERE / "qdrant_data"))  # (env)

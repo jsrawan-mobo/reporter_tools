@@ -37,6 +37,9 @@ services:
     environment:
       DRIVE_HELPER_DIR: /app/.drive-requests
       OUTPUT_DIR: /outputs
+      # The two folders as they are on your computer, so the app shows (and accepts) your own paths
+      HOST_CONTENT_DIR: "${HOST_CONTENT_DIR:-}"
+      HOST_OUTPUT_DIR: "${HOST_OUTPUT_DIR:-}"
     restart: unless-stopped
 
 volumes:
