@@ -76,6 +76,7 @@ The dashboard covers daily use. These are for batch work (details in [HOWTO.md](
 | `./build-search-index.sh` | Transcripts → chunks → embeddings (`--local`, `--skip-zip`, `--recreate`) |
 | `src/embeddings/search.py "<question>"` | Search from the terminal (reranked; `--no-rerank` to turn it off) |
 | `src/scripts/cut_search.py "<question>"` | Search → copy the source videos locally → cut every result into a clip (`--join` for one video, `--csv` to cut a saved search) |
+| `notebooks/video_archive.ipynb` | "What's in our video archive": the archive's numbers, most-asked questions, their order and a topic map, recomputed from the data (clear outputs before committing) |
 | `src/embeddings/visualize.py` | Map of the index: every chunk as a dot, coloured by type/speaker/theme; `--query` places questions on it |
 | `./generate-all.sh` | One video + CSV per central point, in the background |
 | `src/scripts/rerank_points.py` | Build a reviewed ("reranked") version of a point's video from a `rerank.json` |

@@ -59,7 +59,7 @@ WORKDIR /app
 
 # Install dependencies first, so code changes don't reinstall them on every build.
 COPY pyproject.toml poetry.lock ./
-RUN poetry install --no-root \
+RUN poetry install --no-root --without dev \
  && python -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)" \
  && rm -rf /root/.cache
 
