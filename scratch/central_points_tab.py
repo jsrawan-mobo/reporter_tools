@@ -14,7 +14,7 @@ with points_tab:
              "the point, and list a clip for each: up to 10 s of the question, then 10–15 s of the answer around "
              "that sentence. Review it, then download the **master CSV** (with Google Drive paths).")
     if not QA_SENTENCES.exists():
-        st.warning("No transcript data yet: build it first: ./build-search-index.sh (see HOWTO.md).")
+        st.warning("No transcript data yet: build it first: ./build-search-index.sh (see SCRIPTS.md).")
     else:
         st.session_state.setdefault(
             "cp_points", pd.DataFrame({"Central point": list(CP.DEFAULT_POINTS),

@@ -17,9 +17,9 @@ toml_value() {  # toml_value <key>: the first  key = '...'  (or "...") in config
 command -v docker >/dev/null 2>&1 || die "Docker isn't installed. Get Docker Desktop: https://www.docker.com/products/docker-desktop/"
 docker info >/dev/null 2>&1 || die "Docker isn't running. Start Docker Desktop and try again."
 
-[[ -f config.toml ]] || die "config.toml not found. Run:  cp config.example.toml config.toml  and set content_dir (see HOWTO.md)."
+[[ -f config.toml ]] || die "config.toml not found. Run:  cp config.example.toml config.toml  and set content_dir (see SCRIPTS.md)."
 CONTENT="$(toml_value content_dir)"
-[[ -n "$CONTENT" ]] || die "content_dir is empty in config.toml (see HOWTO.md, step 2)."
+[[ -n "$CONTENT" ]] || die "content_dir is empty in config.toml (see SCRIPTS.md, setup step 2)."
 [[ -d "$CONTENT" ]] || die "content_dir doesn't exist: $CONTENT  (is Google Drive for Desktop running and signed in?)"
 export HOST_CONTENT_DIR="$CONTENT"
 

@@ -2,7 +2,7 @@
 
 Search (embeddings) finds candidates in about a second; the reranker then reads the question and each
 candidate together and scores how well that candidate answers it. Tested against hand-picked answers it
-found more of them than embedding order alone (see HOWTO.md, "Compare LLMs"), in a few seconds for 50.
+found more of them than embedding order alone (see src/scripts/llm_compare.py), in a few seconds for 50.
 
     from reranker import Reranker, rerank
     rr = Reranker()                                    # model from [search] reranker in config.toml

@@ -5,7 +5,7 @@ Videos are transcribed and translated with Whisper, the transcripts are cleaned,
 a dashboard in your browser lets you search them by meaning, find everyone's answer to a question, and cut the
 best moments into one video with subtitles.
 
-**To install and set it up, follow [HOWTO.md](HOWTO.md).**
+**To install it, and for every file and how to test each script, see [SCRIPTS.md](SCRIPTS.md).**
 
 ---
 
@@ -68,7 +68,7 @@ and your **output** folder (where everything new is saved).
 
 ## Command-line tools
 
-The dashboard covers daily use. These are for batch work (details in [HOWTO.md](HOWTO.md)):
+The dashboard covers daily use. These are for batch work (inputs, outputs and how to test each: [SCRIPTS.md](SCRIPTS.md)):
 
 | Command | What it does |
 |---|---|

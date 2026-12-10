@@ -5,8 +5,8 @@
 #   ./docker-up.sh --stop    stop it (and the Drive download helper)
 #   ./docker-up.sh --logs    follow the app's logs
 #
-# Needs: Docker Desktop running, and config.toml with your Drive content folder (see HOWTO.md).
-# Another port:  PORT=8502 ./docker-up.sh       Windows: see HOWTO.md ("Windows").
+# Needs: Docker Desktop running, and config.toml with your Drive content folder (see SCRIPTS.md).
+# Another port:  PORT=8502 ./docker-up.sh       Windows: see SCRIPTS.md ("Windows").
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -57,7 +57,7 @@ for _ in $(seq 1 90); do
     echo "Stop it with:     ./docker-up.sh --stop"
     if [[ ! -s src/clean_and_chunk/output/chunks.parquet ]]; then
       echo
-      echo "No search data yet: build it with  ./build-search-index.sh  (see HOWTO.md, step 4)."
+      echo "No search data yet: build it with  ./build-search-index.sh  (see SCRIPTS.md, setup step 4)."
     fi
     exit 0
   fi

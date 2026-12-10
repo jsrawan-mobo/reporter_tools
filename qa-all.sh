@@ -6,7 +6,7 @@
 #   ./qa-all.sh --log      follow the log
 #   ./qa-all.sh --stop
 #
-# Details and per-interview commands: src/scripts/qa_longform.py (and HOWTO.md).
+# Details and per-interview commands: src/scripts/qa_longform.py (and SCRIPTS.md).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 mkdir -p .batch

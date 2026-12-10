@@ -344,7 +344,7 @@ with qa_tab:
     st.write("Ask a question and see **everyone's answer** to it: every interview where the same question "
              "(or one that means the same) was asked, even once. Answers come first; the question asked is underneath.")
     if not QA_SENTENCES.exists():
-        st.warning("No transcript data yet: build it first: ./build-search-index.sh (see HOWTO.md).")
+        st.warning("No transcript data yet: build it first: ./build-search-index.sh (see SCRIPTS.md).")
     else:
         with st.form("qa_form"):
             qa_query = st.text_input("Question", placeholder="What is your hope for the future?")

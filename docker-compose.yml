@@ -4,7 +4,7 @@
 #   Windows:    create config.toml AND a file named .env next to this one with
 #                 HOST_CONTENT_DIR=G:\Shared drives\HFundsMarketing\content
 #                 HOST_OUTPUT_DIR=G:\Shared drives\HFundsMarketing\campaigns\...\generated-videos   (optional)
-#               then:  docker compose up --build -d        (see HOWTO.md)
+#               then:  docker compose up --build -d        (see SCRIPTS.md)
 #   Stop:       docker compose down
 #
 # Open http://localhost:8501 when it's up (another port: PORT=8502).
