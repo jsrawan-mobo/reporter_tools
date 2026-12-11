@@ -1,0 +1,46 @@
+# The 5-tab dashboard in Docker.
+#
+#   Mac/Linux:  ./docker-up.sh            (reads config.toml, builds, starts, waits)
+#   Windows:    create config.toml AND a file named .env next to this one with
+#                 HOST_CONTENT_DIR=G:\Shared drives\HFundsMarketing\content
+#                 HOST_OUTPUT_DIR=G:\Shared drives\HFundsMarketing\campaigns\...\generated-videos   (optional)
+#               then:  docker compose up --build -d        (see SCRIPTS.md)
+#   Stop:       docker compose down
+#
+# Open http://localhost:8501 when it's up (another port: PORT=8502).
+services:
+  app:
+    build: .
+    image: reporter-tools
+    ports:
+      - "${PORT:-8501}:8501"
+    volumes:
+      # Your Google Drive content folder, read-only: videos are only read, never changed.
+      # docker-up.sh sets HOST_CONTENT_DIR from config.toml. If it isn't set, an empty placeholder
+      # folder is mounted instead (the app then says videos can't be found).
+      - "${HOST_CONTENT_DIR:-./.drive-folder-not-set}:/content:ro"
+      # Where generated videos / CSVs are saved (output_dir in config.toml; ./outputs if not set). Writable.
+      - "${HOST_OUTPUT_DIR:-./outputs}:/outputs"
+      # Your settings (embedding model, Qdrant, whisper...). Drive paths come from the two mounts above.
+      - ./config.toml:/app/config.toml:ro
+      # Search index, transcript data and chunks: shared with the scripts outside Docker.
+      - ./src/embeddings/qdrant_data:/app/src/embeddings/qdrant_data
+      - ./src/clean_and_chunk/data:/app/src/clean_and_chunk/data
+      - ./src/clean_and_chunk/output:/app/src/clean_and_chunk/output
+      # Whisper models (~3 GB): reused from setup.sh if you ran it, else downloaded here once.
+      - ./src/scripts/whisper.cpp/models:/app/src/scripts/whisper.cpp/models
+      # Embedding model cache (~550 MB, downloaded on the first search).
+      - model_cache:/cache
+      # Requests to docker/drive-helper.sh (started by docker-up.sh on your computer), which downloads
+      # online-only Drive videos when you click Generate, since Docker can't ask Drive itself.
+      - ./.drive-requests:/app/.drive-requests
+    environment:
+      DRIVE_HELPER_DIR: /app/.drive-requests
+      OUTPUT_DIR: /outputs
+      # The two folders as they are on your computer, so the app shows (and accepts) your own paths
+      HOST_CONTENT_DIR: "${HOST_CONTENT_DIR:-}"
+      HOST_OUTPUT_DIR: "${HOST_OUTPUT_DIR:-}"
+    restart: unless-stopped
+
+volumes:
+  model_cache:

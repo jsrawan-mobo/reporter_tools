@@ -1,0 +1,65 @@
+# ============================================================================
+#  Reporter tools: YOUR settings. The only file you need to edit.
+#
+#   1. Copy this file to config.toml (same folder):
+#        Mac / Linux:  cp config.example.toml config.toml
+#        Windows:      copy config.example.toml config.toml
+#   2. Fill in [google_drive] below (the rest has working defaults).
+#   3. Check it:  poetry run python src/project_config.py     (or just run ./docker-up.sh: it checks too)
+#
+#  config.toml is git-ignored: everyone keeps their own. Use single quotes for paths
+#  (Windows backslashes then work as-is). An empty value '' means "use the default".
+# ============================================================================
+
+[google_drive]
+# REQUIRED. The HFundsMarketing "content" folder, as Google Drive for Desktop shows it on your computer.
+# Videos and transcripts are only ever READ from here.
+#   Mac:      '~/Library/CloudStorage/GoogleDrive-you@hfunds.org/Shared drives/HFundsMarketing/content'
+#   Windows:  'G:\Shared drives\HFundsMarketing\content'   (G: = Drive for Desktop's usual letter)
+# Tip: `poetry run python src/project_config.py` lists the content folders it finds.
+content_dir = ''
+
+# Where generated videos / CSVs are saved (one folder per central point).
+# Empty = ./outputs in this repo. Must NOT be inside content_dir.
+#   e.g. '~/Library/CloudStorage/GoogleDrive-you@hfunds.org/Shared drives/HFundsMarketing/campaigns/2026-Q4-GivingTuesday/qa-from-reporter-tools/<you>/generated-videos'
+output_dir = ''
+
+# Where reranked videos go (src/scripts/rerank_points.py). Empty = <output_dir>/reranked.
+reranked_dir = ''
+
+# Where long-form Q&A videos go (src/scripts/qa_longform.py). Empty = <output_dir>/qa.
+qa_dir = ''
+
+[search]
+# Embedding model for the search index (fastembed / ONNX, runs locally, no API key).
+# If you change the model, rebuild the index:  ./build-search-index.sh --recreate
+embedding_model = 'nomic-ai/nomic-embed-text-v1.5'
+embedding_dim = 768
+# Qdrant collection name, and a Qdrant server URL ('' = a local folder: src/embeddings/qdrant_data)
+collection = 'interview_chunks'
+qdrant_url = ''
+# Reranker: rescores the top search results by reading the question and each result together
+# (local, ~0.12 GB, downloads once). Tested better than embedding order alone. rerank_top = how many.
+reranker = 'Xenova/ms-marco-MiniLM-L-12-v2'
+rerank_top = 50
+
+[whisper]
+# Default model / language for transcribing (models live in src/scripts/whisper.cpp/models/)
+model = 'ggml-large-v3.bin'
+language = 'en'        # en | auto | ru | uk | ro
+
+[google_drive_api]
+# OPTIONAL: only for reading Drive files by link through the Google API (src/scripts/google_drive.py),
+# not needed with Google Drive for Desktop. Sign-in files credentials.json / token.json go in the repo root.
+root_folder = ''
+
+[qa_longform]
+# Name shown on the interviewer's questions in long-form Q&A captions.
+interviewer = 'Jag'
+
+[llm]
+# Models for the LLM comparison (src/scripts/llm_compare.py --models ...). Local models run in Ollama
+# (https://ollama.com, then e.g.  ollama pull llama3.1:8b): nothing leaves your computer.
+# gemini:<model> / openai:<model> send interview transcripts to Google / OpenAI: only with approval.
+# Their keys go in .env (git-ignored): GEMINI_API_KEY=...  OPENAI_API_KEY=...
+models = ['none', 'ollama:llama3.1:8b', 'ollama:qwen2.5:7b']
