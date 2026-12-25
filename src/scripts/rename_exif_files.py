@@ -1,3 +1,28 @@
+"""
+This file renames files in bulk from various cameras.
+
+Our target format to on google drive is
+
+yyyymmmdd_hhmmss_<tags>.mpeg
+ex
+20261217_230426_MVI_0012.mp4
+
+The target format should be the time in the LOCAL timezone of the capture photo so we can understand 08:00 is morning
+13:00 is afternoon and 18:00 is night.   This makes it easy to index and take MULTIPLE camera shots.
+
+To do a dry run and then apply change and shift the timezone also:
+python src/scripts/rename_exif_files.py --tz="+12:00" /Volumes/Media-1/100CANON/EEST/
+python src/scripts/rename_exif_files.py --apply --tz="+12:00" /Volumes/Media-1/100CANON/EEST/
+
+To undo a rename that you did not like the output:
+python src/scripts/rename_exif_files.py --undo  /Volumes/Media-1/100CANON/EEST/
+python src/scripts/rename_exif_files.py --undo --apply /Volumes/Media-1/100CANON/EEST/
+
+
+To strip a prefix - for example copied Google Drive names that need to be restored.
+python src/scripts/rename_exif_files.py --strip-text="Copy of " "/Users/jsrawan/jag@hfunds.org - Google Drive/Shared drives/HFundsMarketing/content/SaveIrinasSchool/Dec_23_2026_A_Very_MJ_Xmas/AVeryMjChristmas-reactions"
+python src/scripts/rename_exif_files.py --apply --strip-text="Copy of " "/Users/jsrawan/jag@hfunds.org - Google Drive/Shared drives/HFundsMarketing/content/SaveIrinasSchool/Dec_23_2026_A_Very_MJ_Xmas/AVeryMjChristmas-reactions"
+"""
 import argparse
 import csv
 import re
