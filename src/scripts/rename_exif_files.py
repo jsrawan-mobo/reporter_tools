@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MEDIA_EXTENSIONS = {
@@ -11,9 +11,55 @@ MEDIA_EXTENSIONS = {
     ".jpg", ".jpeg", ".heic", ".heif", ".cr3",
 }
 
+PREFIX_RE = re.compile(r"^\d{8}_\d{6}_")
 
-def get_exiftool_date(path: Path) -> datetime | None:
-    """Optional: read embedded camera/Exif/QuickTime creation date via exiftool."""
+
+def parse_offset_tz(offset_str: str) -> timezone:
+    s = offset_str.strip().upper()
+    if s == "Z":
+        return timezone.utc
+    m = re.fullmatch(r"([+-])(\d{2}):?(\d{2})", s)
+    if not m:
+        raise argparse.ArgumentTypeError(
+            f"Invalid timezone '{offset_str}'. Use formats like +02:00, -05:00, +0530, or Z."
+        )
+    sign = 1 if m.group(1) == "+" else -1
+    hours = int(m.group(2))
+    minutes = int(m.group(3))
+    if hours > 23 or minutes > 59:
+        raise argparse.ArgumentTypeError(f"Invalid timezone offset '{offset_str}'.")
+    return timezone(sign * timedelta(hours=hours, minutes=minutes))
+
+
+def parse_exif_datetime(raw: str, default_tz: timezone) -> datetime | None:
+    val = raw.strip()
+    if not val or val.startswith("0000:00:00"):
+        return None
+
+    m = re.search(r"(Z|([+-])(\d{2}):?(\d{2}))$", val)
+    if m:
+        token = m.group(1)
+        base_str = val[: m.start()].strip()
+        if token == "Z":
+            dt_tz = timezone.utc
+        else:
+            sign = 1 if m.group(2) == "+" else -1
+            dt_tz = timezone(sign * timedelta(hours=int(m.group(3)), minutes=int(m.group(4))))
+    else:
+        base_str = val
+        # Treat naive Exif/QuickTime timestamps as UTC so --tz shifts them to local time
+        dt_tz = timezone.utc
+
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            dt_aware = datetime.strptime(base_str, fmt).replace(tzinfo=dt_tz)
+            return dt_aware.astimezone(default_tz)
+        except ValueError:
+            continue
+    return None
+
+
+def get_exiftool_local_datetime(path: Path, target_tz: timezone) -> datetime | None:
     if not shutil.which("exiftool"):
         return None
     try:
@@ -31,45 +77,27 @@ def get_exiftool_date(path: Path) -> datetime | None:
             check=False,
         )
         for line in res.stdout.splitlines():
-            raw = line.strip()
-            if not raw or raw.startswith("0000:00:00"):
-                continue
-            # Strip timezone offsets like +02:00 or Z if present
-            cleaned = re.sub(r"([+-]\d{2}:?\d{2}|Z)$", "", raw).strip()
-            for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    return datetime.strptime(cleaned, fmt)
-                except ValueError:
-                    continue
+            dt = parse_exif_datetime(line, target_tz)
+            if dt is not None:
+                return dt
     except OSError:
         return None
     return None
 
 
-def get_timestamp(path: Path, use_exiftool: bool) -> datetime:
-    if use_exiftool:
-        dt = get_exiftool_date(path)
-        if dt is not None:
-            return dt
+def get_timestamp(path: Path, target_tz: timezone) -> datetime:
+    dt = get_exiftool_local_datetime(path, target_tz)
+    if dt is not None:
+        return dt
 
     stat = path.stat()
-    # Prefer birthtime (macOS/Windows) when available, else mtime
     ts = getattr(stat, "st_birthtime", None)
     if ts is None or ts <= 0:
         ts = stat.st_mtime
-    return datetime.fromtimestamp(ts)
+    return datetime.fromtimestamp(ts, tz=target_tz)
 
 
-def build_target_name(path: Path, dt: datetime, include_time: bool) -> str:
-    prefix = dt.strftime("%Y-%m-%d_%H-%M-%S") if include_time else dt.strftime("%Y-%m-%d")
-    ext = path.suffix.lower()  # normalize .MP4 -> .mp4 or keep original via path.suffix
-    stem = path.stem
-    if re.match(r"^\d{4}-\d{2}-\d{2}(_\d{2}-\d{2}-\d{2})?_", stem):
-        return path.name
-    return f"{prefix}_{stem}{path.suffix}"
-
-
-def rename_media(folder: Path, recursive: bool, apply: bool, use_exiftool: bool, include_time: bool) -> None:
+def rename_media(folder: Path, recursive: bool, apply: bool, target_tz: timezone) -> None:
     if not folder.is_dir():
         raise SystemExit(f"Folder not found: {folder}")
 
@@ -83,20 +111,24 @@ def rename_media(folder: Path, recursive: bool, apply: bool, use_exiftool: bool,
     skipped = 0
 
     for src in files:
-        dt = get_timestamp(src, use_exiftool=use_exiftool)
-        target_name = build_target_name(src, dt, include_time=include_time)
+        if PREFIX_RE.match(src.name):
+            skipped += 1
+            continue
+
+        dt = get_timestamp(src, target_tz=target_tz)
+        stamp = dt.strftime("%Y%m%d_%H%M%S")
+        ext = src.suffix.lower()
+        target_name = f"{stamp}_{src.stem}{ext}"
         dst = src.with_name(target_name)
+
+        counter = 1
+        while dst.exists() and dst != src:
+            dst = src.with_name(f"{stamp}_{src.stem}_{counter}{ext}")
+            counter += 1
 
         if dst == src:
             skipped += 1
             continue
-
-        # Avoid collisions if two files share the exact same second
-        counter = 1
-        while dst.exists():
-            base, ext = os.path.splitext(target_name)
-            dst = src.with_name(f"{base}_{counter}{ext}")
-            counter += 1
 
         mode = "RENAME" if apply else "DRY-RUN"
         print(f"[{mode}] {src.name}  ->  {dst.name}")
@@ -111,21 +143,21 @@ def rename_media(folder: Path, recursive: bool, apply: bool, use_exiftool: bool,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Batch-rename Canon V10 media with date prefixes.")
-    parser.add_argument("folder", type=Path, help="Path to folder containing imported clips/photos")
-    parser.add_argument("--apply", action="store_true", help="Actually rename files (default is dry-run)")
-    parser.add_argument("--recursive", action="store_true", help="Include subfolders (e.g., 100CANON)")
-    parser.add_argument("--no-time", action="store_true", help="Use YYYY-MM-DD only instead of date + time")
-    parser.add_argument("--exiftool", action="store_true", help="Use exiftool metadata if installed")
+    parser = argparse.ArgumentParser(
+        description="Rename Canon V10 media to YYYYMMDD_HHMMSS_<original>.ext using Exif/UTC converted to --tz."
+    )
+    parser.add_argument("folder", type=Path, help="Folder containing imported photos/videos")
+    parser.add_argument(
+        "--tz",
+        type=parse_offset_tz,
+        default=timezone.utc,
+        help="Target timezone offset (e.g., +02:00, -05:00, Z). Default: UTC",
+    )
+    parser.add_argument("--recursive", action="store_true", help="Include subfolders")
+    parser.add_argument("--apply", action="store_true", help="Apply renames (default is dry-run)")
     args = parser.parse_args()
 
-    rename_media(
-        folder=args.folder,
-        recursive=args.recursive,
-        apply=args.apply,
-        use_exiftool=args.exiftool,
-        include_time=not args.no_time,
-    )
+    rename_media(folder=args.folder, recursive=args.recursive, apply=args.apply, target_tz=args.tz)
 
 
 if __name__ == "__main__":
