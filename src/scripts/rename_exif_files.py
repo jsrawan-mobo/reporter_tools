@@ -1,8 +1,9 @@
 import argparse
-import os
+import csv
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,6 +12,7 @@ MEDIA_EXTENSIONS = {
     ".jpg", ".jpeg", ".heic", ".heif", ".cr3",
 }
 
+DEFAULT_LOG_NAME = "rename_exif_log.csv"
 PREFIX_RE = re.compile(r"^\d{8}_\d{6}_")
 
 
@@ -47,7 +49,6 @@ def parse_exif_datetime(raw: str, default_tz: timezone) -> datetime | None:
             dt_tz = timezone(sign * timedelta(hours=int(m.group(3)), minutes=int(m.group(4))))
     else:
         base_str = val
-        # Treat naive Exif/QuickTime timestamps as UTC so --tz shifts them to local time
         dt_tz = timezone.utc
 
     for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
@@ -97,7 +98,96 @@ def get_timestamp(path: Path, target_tz: timezone) -> datetime:
     return datetime.fromtimestamp(ts, tz=target_tz)
 
 
-def rename_media(folder: Path, recursive: bool, apply: bool, target_tz: timezone) -> None:
+def append_rename_log(log_path: Path, records: list[tuple[Path, Path]]) -> None:
+    if not records:
+        return
+    write_header = not log_path.exists()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if write_header:
+            writer.writerow(["logged_at", "old_path", "new_path"])
+        now = datetime.now().isoformat(timespec="seconds")
+        for old_path, new_path in records:
+            writer.writerow([now, str(old_path), str(new_path)])
+
+
+def undo_from_log(log_path: Path, apply: bool) -> None:
+    if not log_path.is_file():
+        raise SystemExit(f"Log file not found: {log_path}")
+
+    with log_path.open("r", newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    restored = 0
+    skipped = 0
+
+    for row in reversed(rows):
+        src = Path(row["new_path"])
+        dst = Path(row["old_path"])
+
+        if not src.exists():
+            print(f"[SKIP:MISSING] {src}")
+            skipped += 1
+            continue
+        if dst.exists() and dst != src:
+            print(f"[SKIP:EXISTS]  {src.name} -> {dst.name}")
+            skipped += 1
+            continue
+
+        mode = "UNDO" if apply else "DRY-RUN"
+        print(f"[{mode}] {src.name}  ->  {dst.name}")
+        if apply:
+            src.rename(dst)
+        restored += 1
+
+    print(f"\nDone. {'Restored' if apply else 'Would restore'}: {restored}, skipped: {skipped}")
+    if not apply and restored > 0:
+        print("Re-run with --apply to restore files.")
+
+
+def strip_prefixes(folder: Path, recursive: bool, apply: bool, log_path: Path) -> None:
+    if not folder.is_dir():
+        raise SystemExit(f"Folder not found: {folder}")
+
+    iterator = folder.rglob("*") if recursive else folder.iterdir()
+    files = sorted(p for p in iterator if p.is_file() and PREFIX_RE.match(p.name))
+
+    reverted = 0
+    skipped = 0
+    applied_pairs: list[tuple[Path, Path]] = []
+
+    for src in files:
+        restored_name = PREFIX_RE.sub("", src.name, count=1)
+        dst = src.with_name(restored_name)
+
+        if dst.exists() and dst != src:
+            print(f"[SKIP:EXISTS]  {src.name} -> {dst.name}")
+            skipped += 1
+            continue
+
+        mode = "REVERT" if apply else "DRY-RUN"
+        print(f"[{mode}] {src.name}  ->  {dst.name}")
+        if apply:
+            src.rename(dst)
+            applied_pairs.append((src, dst))
+        reverted += 1
+
+    if apply:
+        append_rename_log(log_path, applied_pairs)
+
+    print(f"\nDone. {'Reverted' if apply else 'Would revert'}: {reverted}, skipped: {skipped}")
+    if not apply and reverted > 0:
+        print("Re-run with --apply to revert files.")
+
+
+def rename_media(
+    folder: Path,
+    recursive: bool,
+    apply: bool,
+    target_tz: timezone,
+    log_path: Path,
+) -> None:
     if not folder.is_dir():
         raise SystemExit(f"Folder not found: {folder}")
 
@@ -109,9 +199,11 @@ def rename_media(folder: Path, recursive: bool, apply: bool, target_tz: timezone
 
     renamed = 0
     skipped = 0
+    applied_pairs: list[tuple[Path, Path]] = []
 
     for src in files:
         if PREFIX_RE.match(src.name):
+            print(f"[SKIP:PREFIX]  {src.name}")
             skipped += 1
             continue
 
@@ -127,6 +219,7 @@ def rename_media(folder: Path, recursive: bool, apply: bool, target_tz: timezone
             counter += 1
 
         if dst == src:
+            print(f"[SKIP:SAME]    {src.name}")
             skipped += 1
             continue
 
@@ -135,29 +228,74 @@ def rename_media(folder: Path, recursive: bool, apply: bool, target_tz: timezone
 
         if apply:
             src.rename(dst)
+            applied_pairs.append((src, dst))
         renamed += 1
+
+    if apply:
+        append_rename_log(log_path, applied_pairs)
 
     print(f"\nDone. {'Renamed' if apply else 'Would rename'}: {renamed}, skipped: {skipped}")
     if not apply and renamed > 0:
         print("Re-run with --apply to make these changes permanent.")
 
 
+def normalize_negative_tz_argv(argv: list[str]) -> list[str]:
+    """Allow `--tz -02:00` in addition to `--tz=-02:00`."""
+    normalized: list[str] = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token == "--tz" and i + 1 < len(argv) and re.fullmatch(r"-\d{2}:?\d{2}", argv[i + 1]):
+            normalized.append(f"--tz={argv[i + 1]}")
+            i += 2
+            continue
+        normalized.append(token)
+        i += 1
+    return normalized
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Rename Canon V10 media to YYYYMMDD_HHMMSS_<original>.ext using Exif/UTC converted to --tz."
+        description="Rename Canon V10 media to YYYYMMDD_HHMMSS_<original>.ext, with --undo and --strip-prefix."
     )
-    parser.add_argument("folder", type=Path, help="Folder containing imported photos/videos")
+    parser.add_argument("folder", type=Path, nargs="?", help="Folder containing imported photos/videos")
     parser.add_argument(
         "--tz",
         type=parse_offset_tz,
         default=timezone.utc,
-        help="Target timezone offset (e.g., +02:00, -05:00, Z). Default: UTC",
+        help="Target timezone offset (e.g., +02:00, -02:00, Z). Default: UTC",
     )
     parser.add_argument("--recursive", action="store_true", help="Include subfolders")
-    parser.add_argument("--apply", action="store_true", help="Apply renames (default is dry-run)")
-    args = parser.parse_args()
+    parser.add_argument("--apply", action="store_true", help="Apply changes (default is dry-run)")
+    parser.add_argument("--log-file", type=Path, help="Path to CSV rename log")
+    parser.add_argument("--undo", action="store_true", help="Revert renames using the CSV log")
+    parser.add_argument("--strip-prefix", action="store_true", help="Strip leading YYYYMMDD_HHMMSS_ from files")
 
-    rename_media(folder=args.folder, recursive=args.recursive, apply=args.apply, target_tz=args.tz)
+    args = parser.parse_args(normalize_negative_tz_argv(sys.argv[1:]))
+
+    if args.undo:
+        log_path = args.log_file or (
+            args.folder / DEFAULT_LOG_NAME if args.folder else Path(DEFAULT_LOG_NAME)
+        )
+        undo_from_log(log_path=log_path, apply=args.apply)
+        return
+
+    if not args.folder:
+        parser.error("folder is required unless using --undo with --log-file")
+
+    log_path = args.log_file or (args.folder / DEFAULT_LOG_NAME)
+
+    if args.strip_prefix:
+        strip_prefixes(folder=args.folder, recursive=args.recursive, apply=args.apply, log_path=log_path)
+        return
+
+    rename_media(
+        folder=args.folder,
+        recursive=args.recursive,
+        apply=args.apply,
+        target_tz=args.tz,
+        log_path=log_path,
+    )
 
 
 if __name__ == "__main__":
