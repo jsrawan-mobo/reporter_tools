@@ -181,6 +181,65 @@ def strip_prefixes(folder: Path, recursive: bool, apply: bool, log_path: Path) -
         print("Re-run with --apply to revert files.")
 
 
+def strip_custom_prefix(
+    folder: Path,
+    prefix: str,
+    recursive: bool,
+    apply: bool,
+    log_path: Path,
+    case_sensitive: bool = False,
+) -> None:
+    if not folder.is_dir():
+        raise SystemExit(f"Folder not found: {folder}")
+    if not prefix:
+        raise SystemExit("--strip-text requires a non-empty string.")
+
+    iterator = folder.rglob("*") if recursive else folder.iterdir()
+    files = sorted(p for p in iterator if p.is_file())
+
+    compare_prefix = prefix if case_sensitive else prefix.lower()
+    reverted = 0
+    skipped = 0
+    applied_pairs: list[tuple[Path, Path]] = []
+
+    for src in files:
+        name = src.name
+        compare_name = name if case_sensitive else name.lower()
+        if not compare_name.startswith(compare_prefix):
+            continue
+
+        restored_name = re.sub(
+            rf"^{re.escape(prefix)}\s*",
+            "",
+            name,
+            count=1,
+            flags=0 if case_sensitive else re.IGNORECASE,
+        )
+        if not restored_name or restored_name == name:
+            skipped += 1
+            continue
+
+        dst = src.with_name(restored_name)
+        if dst.exists() and dst != src:
+            print(f"[SKIP:EXISTS]  {src.name} -> {dst.name}")
+            skipped += 1
+            continue
+
+        mode = "REVERT" if apply else "DRY-RUN"
+        print(f"[{mode}] {src.name}  ->  {dst.name}")
+        if apply:
+            src.rename(dst)
+            applied_pairs.append((src, dst))
+        reverted += 1
+
+    if apply:
+        append_rename_log(log_path, applied_pairs)
+
+    print(f"\nDone. {'Reverted' if apply else 'Would revert'}: {reverted}, skipped: {skipped}")
+    if not apply and reverted > 0:
+        print("Re-run with --apply to rename files.")
+
+
 def rename_media(
     folder: Path,
     recursive: bool,
@@ -256,7 +315,10 @@ def normalize_negative_tz_argv(argv: list[str]) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Rename Canon V10 media to YYYYMMDD_HHMMSS_<original>.ext, with --undo and --strip-prefix."
+        description=(
+            "Rename Canon V10 media to YYYYMMDD_HHMMSS_<original>.ext, "
+            "with --undo, --strip-prefix, and --strip-text."
+        )
     )
     parser.add_argument("folder", type=Path, nargs="?", help="Folder containing imported photos/videos")
     parser.add_argument(
@@ -270,6 +332,17 @@ def main() -> None:
     parser.add_argument("--log-file", type=Path, help="Path to CSV rename log")
     parser.add_argument("--undo", action="store_true", help="Revert renames using the CSV log")
     parser.add_argument("--strip-prefix", action="store_true", help="Strip leading YYYYMMDD_HHMMSS_ from files")
+    parser.add_argument(
+        "--strip-text",
+        type=str,
+        metavar="TEXT",
+        help='Remove a custom leading prefix (e.g., "Copy of ") from filenames',
+    )
+    parser.add_argument(
+        "--case-sensitive",
+        action="store_true",
+        help="Match --strip-text case-sensitively",
+    )
 
     args = parser.parse_args(normalize_negative_tz_argv(sys.argv[1:]))
 
@@ -287,6 +360,17 @@ def main() -> None:
 
     if args.strip_prefix:
         strip_prefixes(folder=args.folder, recursive=args.recursive, apply=args.apply, log_path=log_path)
+        return
+
+    if args.strip_text is not None:
+        strip_custom_prefix(
+            folder=args.folder,
+            prefix=args.strip_text,
+            recursive=args.recursive,
+            apply=args.apply,
+            log_path=log_path,
+            case_sensitive=args.case_sensitive,
+        )
         return
 
     rename_media(
